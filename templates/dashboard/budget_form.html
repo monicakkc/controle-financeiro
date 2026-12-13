@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}{% if editing %}Editar plano{% else %}Novo plano{% endif %} · Organização Financeira{% endblock %}
+{% block body %}
+<div class="app-shell">
+  {% include "partials/sidebar.html" %}
+  <main class="main-content">
+    <header class="topbar"><span class="eyebrow">SEU ESPAÇO FINANCEIRO</span><div class="user-chip"><span class="avatar">{{ request.user.username|first|upper }}</span><span>{{ request.user.username }}</span></div></header>
+    <section class="welcome-row"><div><p class="eyebrow accent">PLANEJAR E ACOMPANHAR</p><h1>{% if editing %}Editar plano{% else %}Novo plano mensal{% endif %}</h1><p class="welcome-copy">Defina uma previsão mensal para uma categoria de receita ou despesa.</p></div></section>
+    {% if has_categories %}<section class="panel form-panel"><form method="post" novalidate>{% csrf_token %}{{ form.non_field_errors }}
+      <div class="form-grid">{% for field in form %}<div class="form-field{% if field.name == 'note' %} full-width{% endif %}"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% if field.help_text %}<small>{{ field.help_text }}</small>{% endif %}{% for error in field.errors %}<span class="field-error">{{ error }}</span>{% endfor %}</div>{% endfor %}</div>
+      <div class="form-actions"><a class="secondary-link" href="{% url 'budget_list' %}">Cancelar</a><button class="primary-button" type="submit">Salvar plano</button></div>
+    </form></section>{% else %}<section class="panel empty-state"><span class="empty-state-icon">◇</span><strong>Cadastre uma categoria primeiro</strong><p>O orçamento mensal é planejado por categoria de receita ou despesa.</p><a class="primary-link" href="{% url 'category_create' %}">Criar categoria</a></section>{% endif %}
+  </main>
+</div>
+{% endblock %}

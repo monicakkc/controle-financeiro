@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Relatórios · Organização Financeira{% endblock %}
+{% block body %}
+<div class="app-shell">
+  {% include "partials/sidebar.html" %}
+  <main class="main-content">
+    <header class="topbar"><span class="eyebrow">SEU ESPAÇO FINANCEIRO</span><div class="user-chip"><span class="avatar">{{ request.user.username|first|upper }}</span><span>{{ request.user.username }}</span></div></header>
+    <section class="welcome-row"><div><p class="eyebrow accent">ENTENDER · COMPARAR</p><h1>Relatórios</h1><p class="welcome-copy">Receitas e despesas confirmadas, por competência e categoria.</p></div></section>
+    <form class="period-filter" method="get" aria-label="Selecionar período dos relatórios">
+      <label for="report-month">Mês</label><select id="report-month" name="mes">{% for number, label in months %}<option value="{{ number }}"{% if number == period_month %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+      <label for="report-year">Ano</label><select id="report-year" name="ano">{% for year in years %}<option value="{{ year }}"{% if year == period_year %} selected{% endif %}>{{ year }}</option>{% endfor %}</select>
+      <button class="secondary-link" type="submit">Ver período</button>
+    </form>
+
+    <section class="summary-grid report-summary-grid" aria-label="Resumo do período">
+      <article class="summary-card"><div class="card-heading"><span>Receitas</span><span class="card-symbol green">↗</span></div><strong>R$ {{ total_income|floatformat:2 }}</strong><span class="card-foot">Competência {{ period_label }}</span></article>
+      <article class="summary-card"><div class="card-heading"><span>Despesas líquidas</span><span class="card-symbol burgundy">↘</span></div><strong>R$ {{ total_expenses|floatformat:2 }}</strong><span class="card-foot">Compras, despesas e estornos</span></article>
+      <article class="summary-card"><div class="card-heading"><span>Resultado</span><span class="card-symbol navy">＝</span></div><strong>R$ {{ net_result|floatformat:2 }}</strong><span class="card-foot">Receitas menos despesas</span></article>
+    </section>
+
+    <section class="panel report-trend-panel"><div class="panel-heading"><div><h2>Últimos seis meses</h2><p>Valores realizados por competência; meses futuros não são projeções.</p></div></div>
+      <div class="trend-legend"><span><i class="income-bar"></i>Receitas</span><span><i class="expense-bar"></i>Despesas líquidas</span></div>
+      <div class="trend-list">{% for item in trend %}<div class="trend-row"><span class="trend-label">{{ item.label }}</span><div class="trend-bars"><div class="trend-track"><div class="trend-fill income-bar" style="width:{{ item.income_width }}%"></div></div><div class="trend-track"><div class="trend-fill expense-bar" style="width:{{ item.expense_width }}%"></div></div></div><div class="trend-values"><span>R$ {{ item.income|floatformat:2 }}</span><span>R$ {{ item.expenses|floatformat:2 }}</span></div></div>{% endfor %}</div>
+    </section>
+
+    <div class="report-category-grid">
+      <section class="panel report-category-panel"><div class="panel-heading"><div><h2>Despesas por categoria</h2><p>Inclui compras confirmadas nos cartões.</p></div></div>
+        {% for row in expense_rows %}<div class="category-report-row"><div class="category-report-heading"><span>{{ row.category.name }}</span><strong>R$ {{ row.amount|floatformat:2 }}</strong></div><div class="category-track"><div class="category-fill expense-bar" style="width:{{ row.width }}%"></div></div></div>{% empty %}<div class="empty-state compact-empty"><strong>Sem despesas classificadas</strong><p>Quando houver despesas confirmadas, a distribuição por categoria aparecerá aqui.</p></div>{% endfor %}
+      </section>
+      <section class="panel report-category-panel"><div class="panel-heading"><div><h2>Receitas por categoria</h2><p>Receitas confirmadas ou conciliadas.</p></div></div>
+        {% for row in income_rows %}<div class="category-report-row"><div class="category-report-heading"><span>{{ row.category.name }}</span><strong>R$ {{ row.amount|floatformat:2 }}</strong></div><div class="category-track"><div class="category-fill income-bar" style="width:{{ row.width }}%"></div></div></div>{% empty %}<div class="empty-state compact-empty"><strong>Sem receitas classificadas</strong><p>Quando houver receitas confirmadas, a distribuição por categoria aparecerá aqui.</p></div>{% endfor %}
+      </section>
+    </div>
+    <p class="budget-footnote">Transferências entre contas não entram como receita ou despesa. Lançamentos sem categoria aparecem como “Sem categoria”. Valores planejados e pendentes não são incluídos nestes totais.</p>
+  </main>
+</div>
+{% endblock %}

@@ -1,0 +1,2317 @@
+import csv
+import hashlib
+import io
+import json
+import os
+import re
+import unicodedata
+import zipfile
+from django.contrib.auth.decorators import login_required
+from django.contrib import messages
+from django.db import transaction
+from django.db.models import Max, Q
+from django.http import HttpResponse
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.utils.http import urlencode
+from django.views.decorators.http import require_POST
+from datetime import date, datetime, timedelta
+from decimal import Decimal, InvalidOperation
+from django.utils import timezone
+
+from .forms import CardInvoicePaymentForm, CardPurchaseForm, CardTransactionForm, CategoryForm, ConversationEntryTextForm, CsvImportCategoryRuleForm, CsvImportMappingForm, CsvImportUploadForm, DebtForm, DebtPaymentForm, FinancialAccountForm, FinancialGoalForm, GoalContributionForm, FinancialMovementForm, MonthlyBudgetForm, MonthlyBudgetRecurrenceForm, PaymentCardForm, PrepaidCardEntryForm
+from .models import CardInvoice, CardInvoiceLine, CardInvoicePayment, CardPurchase, CardPurchaseAudit, CardTransaction, CardTransactionAudit, Category, CsvImportBatch, CsvImportCategoryRule, Debt, DebtAudit, DebtPayment, DebtPaymentAudit, FinancialAccount, FinancialGoal, GoalContribution, GoalContributionAudit, FinancialMovement, FinancialMovementAudit, MonthlyBudget, MonthlyBudgetRecurrence, PaymentCard, PrepaidCardEntry, PrepaidCardEntryAudit
+from .services import dashboard_snapshot, financial_report_snapshot, monthly_budget_snapshot
+from .card_services import card_statement_snapshot, installment_schedule, invoice_dates, prepaid_card_balance
+from .debt_services import card_installment_debts, debt_estimate
+from .ofx import read_ofx as _read_ofx
+
+
+def movement_snapshot(movement):
+    return {
+        "description": movement.description,
+        "amount": format(movement.amount, "f"),
+        "currency": movement.currency,
+        "type": movement.get_movement_type_display(),
+        "status": movement.get_status_display(),
+        "competence_date": movement.competence_date.isoformat(),
+        "due_date": movement.due_date.isoformat() if movement.due_date else None,
+        "settlement_date": movement.settlement_date.isoformat() if movement.settlement_date else None,
+        "account": movement.account.name if movement.account_id else None,
+        "destination_account": movement.destination_account.name if movement.destination_account_id else None,
+        "category": movement.category.name if movement.category_id else None,
+        "source": movement.get_source_display(),
+    }
+
+
+def _goal_contribution_snapshot(contribution):
+    return {
+        "goal": contribution.goal.name,
+        "date": contribution.date.isoformat(),
+        "direction": contribution.get_direction_display(),
+        "amount": format(contribution.amount, "f"),
+        "source_account": contribution.source_account.name,
+        "status": contribution.get_status_display(),
+        "note": contribution.note,
+    }
+
+
+def _debt_snapshot(debt):
+    return {
+        "name": debt.name,
+        "creditor": debt.creditor,
+        "original_amount": format(debt.original_amount, "f") if debt.original_amount is not None else None,
+        "current_balance": format(debt.current_balance, "f"),
+        "monthly_payment": format(debt.monthly_payment, "f") if debt.monthly_payment is not None else None,
+        "remaining_installments": debt.remaining_installments,
+        "monthly_interest_rate": format(debt.monthly_interest_rate, "f") if debt.monthly_interest_rate is not None else None,
+        "payoff_quote": format(debt.payoff_quote, "f") if debt.payoff_quote is not None else None,
+        "quote_remaining_installments": debt.quote_remaining_installments,
+        "next_due_date": debt.next_due_date.isoformat() if debt.next_due_date else None,
+        "note": debt.note,
+        "is_active": debt.is_active,
+    }
+
+
+def _debt_payment_snapshot(payment):
+    return {
+        "debt": payment.debt.name,
+        "date": payment.date.isoformat(),
+        "amount": format(payment.amount, "f"),
+        "account": payment.account.name,
+        "category": payment.category.name if payment.category_id else None,
+        "status": payment.get_status_display(),
+        "note": payment.note,
+    }
+
+
+def _sync_debt_payment_movement(payment, user, *, created=False):
+    movement = payment.movement
+    before = movement_snapshot(movement) if movement and not created else None
+    if not movement:
+        movement = FinancialMovement(user=user)
+        created = True
+    movement.description = f"Pagamento de dívida · {payment.debt.name}"
+    movement.normalized_description = _normalize_import_description(movement.description)
+    movement.original_description = movement.description
+    movement.amount = payment.amount
+    movement.currency = "BRL"
+    movement.movement_type = FinancialMovement.MovementType.EXPENSE
+    movement.status = {
+        DebtPayment.Status.PLANNED: FinancialMovement.Status.PLANNED,
+        DebtPayment.Status.CONFIRMED: FinancialMovement.Status.CONFIRMED,
+        DebtPayment.Status.CANCELLED: FinancialMovement.Status.CANCELLED,
+    }[payment.status]
+    movement.source = FinancialMovement.Source.MANUAL
+    movement.competence_date = payment.date
+    movement.due_date = payment.date if payment.status == DebtPayment.Status.PLANNED else None
+    movement.settlement_date = payment.date if payment.status == DebtPayment.Status.CONFIRMED else None
+    movement.account = payment.account
+    movement.destination_account = None
+    movement.category = payment.category
+    movement.original_movement = None
+    movement.full_clean()
+    movement.save()
+    payment.movement = movement
+    payment.save(update_fields=["movement", "updated_at"])
+    FinancialMovementAudit.objects.create(
+        user=user,
+        movement=movement,
+        action=FinancialMovementAudit.Action.CREATED if created else FinancialMovementAudit.Action.UPDATED,
+        before=before,
+        after=movement_snapshot(movement),
+    )
+
+
+def _sync_goal_contribution_movement(contribution, user, *, created=False):
+    movement = contribution.movement
+    before = movement_snapshot(movement) if movement and not created else None
+    if not movement:
+        movement = FinancialMovement(user=user)
+        created = True
+    direction_label = "Aporte" if contribution.direction == GoalContribution.Direction.DEPOSIT else "Retirada"
+    movement.description = f"{direction_label} · {contribution.goal.name}"
+    movement.normalized_description = _normalize_import_description(movement.description)
+    movement.original_description = movement.description
+    movement.amount = contribution.amount
+    movement.currency = "BRL"
+    movement.movement_type = FinancialMovement.MovementType.TRANSFER
+    movement.status = (
+        FinancialMovement.Status.PLANNED
+        if contribution.status == GoalContribution.Status.PLANNED
+        else FinancialMovement.Status.CONFIRMED
+        if contribution.status == GoalContribution.Status.CONFIRMED
+        else FinancialMovement.Status.CANCELLED
+    )
+    movement.source = FinancialMovement.Source.MANUAL
+    movement.competence_date = contribution.date
+    movement.due_date = contribution.date if contribution.status == GoalContribution.Status.PLANNED else None
+    movement.settlement_date = contribution.date if contribution.status == GoalContribution.Status.CONFIRMED else None
+    if contribution.direction == GoalContribution.Direction.DEPOSIT:
+        movement.account = contribution.source_account
+        movement.destination_account = contribution.goal.reserve_account
+    else:
+        movement.account = contribution.goal.reserve_account
+        movement.destination_account = contribution.source_account
+    movement.category = None
+    movement.original_movement = None
+    movement.full_clean()
+    movement.save()
+    contribution.movement = movement
+    contribution.save(update_fields=["movement", "updated_at"])
+    FinancialMovementAudit.objects.create(
+        user=user,
+        movement=movement,
+        action=FinancialMovementAudit.Action.CREATED if created else FinancialMovementAudit.Action.UPDATED,
+        before=before,
+        after=movement_snapshot(movement),
+    )
+
+
+CSV_IMPORT_SOURCE = "bank_csv"
+CSV_IMPORT_MAX_ROWS = 2000
+
+
+def _decode_csv(raw):
+    for encoding in ("utf-8-sig", "cp1252"):
+        try:
+            return raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    raise ValueError("Não consegui ler o arquivo como UTF-8 ou Windows-1252.")
+
+
+def _read_csv(raw, delimiter_choice):
+    text = _decode_csv(raw)
+    sample = text[:8192]
+    date_headers = {"data", "date", "transaction date", "data da transacao", "data transacao", "data lancamento", "data da operacao"}
+    description_headers = {"descricao", "description", "historico", "lancamento", "title", "memo", "detalhe", "detalhes"}
+    amount_headers = {"valor", "amount", "value", "valor da transacao", "valor transacao"}
+
+    def normalized_header(value):
+        folded = _fold_import_text(value)
+        return " ".join("".join(char if char.isalnum() else " " for char in folded).split())
+
+    def parse_rows(candidate_delimiter):
+        reader = csv.reader(io.StringIO(text, newline=""), delimiter=candidate_delimiter)
+        return [
+            (reader.line_num, values)
+            for values in reader
+            if any(value.strip() for value in values)
+        ]
+
+    def detect_header(candidate_rows):
+        for position, (_, values) in enumerate(candidate_rows[:50]):
+            normalized_values = {normalized_header(value) for value in values}
+            if (
+                normalized_values & date_headers
+                and normalized_values & description_headers
+                and normalized_values & amount_headers
+            ):
+                return position
+        return None
+
+    parsed_rows = None
+    header_position = None
+    if delimiter_choice == "auto":
+        candidates = []
+        for candidate_delimiter in (";", ",", "\t"):
+            try:
+                candidate_rows = parse_rows(candidate_delimiter)
+            except csv.Error:
+                continue
+            candidate_header = detect_header(candidate_rows)
+            if candidate_header is not None:
+                header_width = len(candidate_rows[candidate_header][1])
+                following_rows = candidate_rows[candidate_header + 1:candidate_header + 21]
+                consistent_rows = sum(1 for _, values in following_rows if len(values) <= header_width)
+                candidates.append(((consistent_rows, -candidate_header), candidate_delimiter, candidate_rows, candidate_header))
+        if candidates:
+            _, delimiter, parsed_rows, header_position = max(candidates, key=lambda item: item[0])
+        else:
+            try:
+                delimiter = csv.Sniffer().sniff(sample, delimiters=";,\t").delimiter
+            except csv.Error:
+                first_line = sample.splitlines()[0] if sample.splitlines() else ""
+                delimiter = ";" if ";" in first_line else ","
+    else:
+        delimiter = delimiter_choice
+
+    try:
+        if parsed_rows is None:
+            parsed_rows = parse_rows(delimiter)
+        if not parsed_rows:
+            raise ValueError("O arquivo está vazio.")
+        if header_position is None:
+            header_position = detect_header(parsed_rows)
+        if header_position is None:
+            header_position = 0
+        header_row_number, first_row = parsed_rows[header_position]
+        headers = []
+        seen = {}
+        for index, raw_header in enumerate(first_row, start=1):
+            base = raw_header.strip() or f"Coluna {index}"
+            seen[base] = seen.get(base, 0) + 1
+            headers.append(base if seen[base] == 1 else f"{base} ({seen[base]})")
+        rows = []
+        for row_number, values in parsed_rows[header_position + 1:]:
+            if len(values) > len(headers):
+                raise ValueError(f"A linha {row_number} tem mais campos do que o cabeçalho. Confira o separador escolhido.")
+            values = values + [""] * (len(headers) - len(values))
+            rows.append({header: value.strip() for header, value in zip(headers, values)})
+            if len(rows) > CSV_IMPORT_MAX_ROWS:
+                raise ValueError(f"O arquivo excede o limite de {CSV_IMPORT_MAX_ROWS} linhas.")
+    except csv.Error as exc:
+        raise ValueError("Não consegui interpretar o CSV. Confira o separador e o cabeçalho.") from exc
+    if not rows:
+        raise ValueError("O arquivo tem cabeçalho, mas não contém linhas de dados.")
+    return delimiter, headers, rows, header_row_number
+
+
+def _normalize_import_description(value):
+    return " ".join((value or "").split()).casefold()
+
+
+def _category_rule_key(value):
+    return " ".join(_fold_import_text(value).split())[:240]
+
+
+def _fold_import_text(value):
+    decomposed = unicodedata.normalize("NFKD", (value or "").casefold())
+    return "".join(character for character in decomposed if not unicodedata.combining(character))
+
+
+def _parse_conversation_entry(text, user):
+    original = " ".join((text or "").split())
+    normalized = _fold_import_text(original)
+    if not original:
+        raise ValueError("Escreva o que aconteceu ou o que está previsto.")
+    if re.search(r"\b(fatura|pagamento\s+da\s+fatura|paguei\s+a\s+fatura)\b", normalized):
+        raise ValueError("Pagamento de fatura não é compra nova. Registre-o em Cartões > Faturas para evitar duplicidade.")
+    if re.search(r"\b(transferi|transferir|transferencia|transfiro|transferirei)\b", normalized):
+        kind = "transfer"
+        is_planned = bool(re.search(r"\b(vou|irei|pretendo|planejo)\s+transferir\b", normalized))
+        movement_type = FinancialMovement.MovementType.TRANSFER
+    elif re.search(r"\b(cartao|cartoes)\b", normalized) and re.search(r"\b(comprei|comprar|compra|vou\s+comprar|irei\s+comprar)\b", normalized):
+        kind = "card_purchase"
+        if re.search(r"\b(\d{1,2})\s*x\s*de\s*r\$", normalized):
+            raise ValueError("Informe o valor total da compra, por exemplo ‘R$ 300 em 3x’; não consigo deduzir com segurança se o valor citado é da parcela ou da compra inteira.")
+        is_planned = bool(re.search(r"\b(vou|irei|pretendo|planejo)\s+comprar\b", normalized))
+        movement_type = FinancialMovement.MovementType.EXPENSE
+    else:
+        kind = "movement"
+        planned_income = re.search(r"\b(vou|irei|pretendo|planejo)\s+(receber|ganhar)\b", normalized)
+        planned_expense = re.search(r"\b(vou|irei|pretendo|planejo|preciso)\s+(pagar|gastar|comprar)\b", normalized)
+        realized_income = re.search(r"\b(recebi|ganhei|entrou|caiu)\b", normalized)
+        realized_expense = re.search(r"\b(paguei|gastei|comprei)\b", normalized)
+        intents = [
+            (planned_income, FinancialMovement.MovementType.INCOME, True),
+            (planned_expense, FinancialMovement.MovementType.EXPENSE, True),
+            (realized_income, FinancialMovement.MovementType.INCOME, False),
+            (realized_expense, FinancialMovement.MovementType.EXPENSE, False),
+        ]
+        matched = [item for item in intents if item[0]]
+        if len(matched) != 1:
+            raise ValueError("Não identifiquei com segurança receita, despesa, transferência ou compra no cartão. Informe também o cartão em compras de crédito.")
+        _, movement_type, is_planned = matched[0]
+    if re.search(r"\b(nao|nunca)\b", normalized):
+        raise ValueError("A frase contém uma negação. Reescreva o lançamento afirmativo antes de continuar.")
+
+    date_pattern = re.compile(
+        r"\b(?P<ymd>\d{4}-\d{1,2}-\d{1,2})\b|"
+        r"\b(?P<dmy>\d{1,2}/\d{1,2}(?:/\d{2,4})?)\b"
+    )
+    date_match = date_pattern.search(original)
+    today = timezone.localdate()
+    if date_match:
+        raw_date = date_match.group("ymd") or date_match.group("dmy")
+        try:
+            if date_match.group("ymd"):
+                event_date = date.fromisoformat(raw_date)
+            else:
+                parts = [int(part) for part in raw_date.split("/")]
+                day, month = parts[:2]
+                year = parts[2] if len(parts) == 3 else today.year
+                if year < 100:
+                    year += 2000
+                event_date = date(year, month, day)
+        except ValueError as exc:
+            raise ValueError("Não consegui interpretar a data. Use DD/MM/AAAA, por exemplo 15/01/2027.") from exc
+        without_date = original[:date_match.start()] + " " + original[date_match.end():]
+    elif re.search(r"\bamanha\b", normalized):
+        event_date = today + timedelta(days=1)
+        without_date = original
+    elif re.search(r"\bontem\b", normalized):
+        event_date = today - timedelta(days=1)
+        without_date = original
+    else:
+        event_date = today
+        without_date = original
+
+    if is_planned and event_date <= today:
+        raise ValueError("Para criar uma previsão, informe uma data futura exata, como 15/01/2027.")
+    if not is_planned and event_date > today:
+        raise ValueError("A data futura não combina com um lançamento realizado. Use ‘vou pagar’ ou ‘vou receber’ para uma previsão.")
+    month_names = "janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro"
+    if is_planned and not date_match and re.search(rf"\b(?:em|no|na)\s+(?:{month_names})\b", normalized):
+        raise ValueError("Para uma previsão, informe também o dia, por exemplo 15/01/2027.")
+
+    amount_source = re.sub(r"\b(?:em\s+)?\d{1,2}\s*(?:x|parcelas?)\b", " ", without_date, flags=re.IGNORECASE)
+    if re.search(r"\b\d{1,2}\s*x\s*de\s*r\$", normalized):
+        raise ValueError("Para evitar interpretar a parcela como valor total, informe apenas o total e a quantidade, como ‘R$ 300 em 3x’.")
+    amount_pattern = re.compile(r"(?<![\d/])(?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d{1,2})?(?![\d/])")
+    amount_values = amount_pattern.findall(amount_source)
+    if len(amount_values) != 1:
+        raise ValueError("Não encontrei um único valor. Informe um valor em reais, como R$ 84,90.")
+    amount_text = amount_values[0]
+    try:
+        amount = Decimal(amount_text.replace(".", "").replace(",", "."))
+    except InvalidOperation as exc:
+        raise ValueError("Não consegui interpretar o valor informado.") from exc
+    if amount <= 0:
+        raise ValueError("O valor precisa ser maior que zero.")
+
+    category_kind = Category.Kind.INCOME if movement_type == FinancialMovement.MovementType.INCOME else Category.Kind.EXPENSE
+    categories = list(Category.objects.filter(user=user, is_active=True, kind=category_kind).order_by("name"))
+    matched_categories = [category for category in categories if _fold_import_text(category.name) in normalized]
+    category = max(matched_categories, key=lambda item: len(item.name)) if matched_categories else None
+    date_was_inferred = not date_match and not re.search(r"\b(hoje|ontem|amanha)\b", normalized)
+    initial = {
+        "description": original[:240],
+        "amount": amount,
+        "competence_date": event_date,
+    }
+
+    if kind == "card_purchase":
+        cards = list(PaymentCard.objects.filter(
+            user=user, is_active=True, card_type=PaymentCard.CardType.CREDIT
+        ).order_by("name"))
+        matched_cards = [card for card in cards if _fold_import_text(card.name) in normalized]
+        card = max(matched_cards, key=lambda item: len(item.name)) if matched_cards else None
+        installment_match = re.search(r"\b(?:em\s+)?(?P<count>\d{1,2})\s*(?:x|parcelas?)\b", normalized)
+        initial.update({
+            "card": card.pk if card else None,
+            "category": category.pk if category else None,
+            "purchase_date": event_date,
+            "total_amount": amount,
+            "installment_count": int(installment_match.group("count")) if installment_match else 1,
+            "status": CardPurchase.Status.PLANNED if is_planned else CardPurchase.Status.CONFIRMED,
+        })
+        return {"kind": kind, "initial": initial, "category": category, "account": None,
+                "destination_account": None, "card": card, "date_was_inferred": date_was_inferred}
+
+    accounts = list(FinancialAccount.objects.filter(user=user, is_active=True).order_by("name"))
+    account = destination_account = None
+    if kind == "transfer":
+        sides = re.split(r"\s+par[ao]\s+", normalized, maxsplit=1)
+        if len(sides) == 2:
+            source_matches = [item for item in accounts if _fold_import_text(item.name) in sides[0]]
+            destination_matches = [item for item in accounts if _fold_import_text(item.name) in sides[1]]
+            if source_matches:
+                account = max(source_matches, key=lambda item: len(item.name))
+            if destination_matches:
+                destination_account = max(destination_matches, key=lambda item: len(item.name))
+        initial["movement_type"] = movement_type
+        initial["account"] = account.pk if account else None
+        initial["destination_account"] = destination_account.pk if destination_account else None
+    else:
+        matched_accounts = [account_item for account_item in accounts if _fold_import_text(account_item.name) in normalized]
+        account = max(matched_accounts, key=lambda item: len(item.name)) if matched_accounts else None
+        initial.update({
+            "movement_type": movement_type,
+            "due_date": event_date if is_planned else None,
+            "settlement_date": None if is_planned else event_date,
+            "account": account.pk if account else None,
+            "category": category.pk if category else None,
+        })
+    initial["status"] = FinancialMovement.Status.PLANNED if is_planned else FinancialMovement.Status.CONFIRMED
+    return {"kind": kind, "initial": initial, "category": category, "account": account,
+            "destination_account": destination_account, "card": None, "date_was_inferred": date_was_inferred}
+
+
+def _looks_like_card_invoice_payment(description, card_names=()):
+    text = _fold_import_text(description)
+    if any(token in text for token in ("fatura", "cartao de credito", "pagto cartao", "pagamento cartao", "credit card")):
+        return True
+    return any((name := _fold_import_text(card_name)) and len(name) >= 4 and name in text for card_name in card_names)
+
+
+def _parse_import_date(value, date_format):
+    value = (value or "").strip()
+    if not value:
+        raise ValueError("data vazia")
+    formats = {
+        "dmy": ("%d/%m/%Y", "%d-%m-%Y", "%d.%m.%Y"),
+        "ymd": ("%Y-%m-%d", "%Y/%m/%d", "%Y%m%d"),
+        "mdy": ("%m/%d/%Y", "%m-%d-%Y"),
+        "auto": ("%d/%m/%Y", "%Y-%m-%d", "%d-%m-%Y", "%d.%m.%Y", "%Y/%m/%d", "%m/%d/%Y", "%Y%m%d"),
+    }
+    for pattern in formats.get(date_format, formats["auto"]):
+        try:
+            return datetime.strptime(value[:10], pattern).date()
+        except ValueError:
+            continue
+    raise ValueError("formato de data não reconhecido")
+
+
+def _parse_import_amount(value):
+    text = (value or "").strip().replace("\u00a0", "").replace(" ", "")
+    if not text:
+        raise ValueError("valor vazio")
+    negative_parentheses = text.startswith("(") and text.endswith(")")
+    text = text.strip("()")
+    text = text.replace("R$", "").replace("BRL", "").replace("−", "-")
+    if "," in text and "." in text:
+        if text.rfind(",") > text.rfind("."):
+            text = text.replace(".", "").replace(",", ".")
+        else:
+            text = text.replace(",", "")
+    elif "," in text:
+        if text.count(",") > 1:
+            parts = text.split(",")
+            text = "".join(parts[:-1]) + "." + parts[-1]
+        else:
+            text = text.replace(",", ".")
+    elif text.count(".") > 1:
+        parts = text.split(".")
+        text = "".join(parts[:-1]) + "." + parts[-1]
+    try:
+        amount = Decimal(text)
+    except InvalidOperation as exc:
+        raise ValueError("valor não reconhecido") from exc
+    if not amount.is_finite():
+        raise ValueError("valor não reconhecido")
+    if negative_parentheses:
+        amount = -abs(amount)
+    if amount == 0:
+        raise ValueError("valor zero não pode ser importado")
+    return amount
+
+
+def _preview_csv_batch(batch):
+    mapping = batch.mapping
+    category = None
+    if mapping.get("default_category_id"):
+        category = Category.objects.filter(user=batch.user, pk=mapping["default_category_id"]).first()
+    parsed = []
+    card_names = list(PaymentCard.objects.filter(
+        user=batch.user, card_type=PaymentCard.CardType.CREDIT
+    ).values_list("name", flat=True))
+    rules = {
+        (rule.kind, rule.description_key): rule.category
+        for rule in CsvImportCategoryRule.objects.filter(user=batch.user).select_related("category", "category__parent")
+        if rule.category.is_active
+    }
+    categories = list(Category.objects.filter(user=batch.user, is_active=True).select_related("parent").order_by("kind", "parent__name", "name"))
+    for index, raw_row in enumerate(batch.rows):
+        try:
+            event_date = _parse_import_date(raw_row.get(mapping["date_column"], ""), mapping.get("date_format", "auto"))
+            description = (raw_row.get(mapping["description_column"], "") or "").strip()
+            if not description:
+                raise ValueError("descrição vazia")
+            if len(description) > 240:
+                raise ValueError("descrição maior que o limite de 240 caracteres")
+            signed_amount = _parse_import_amount(raw_row.get(mapping["amount_column"], ""))
+            amount_mode = mapping.get("amount_mode", "negative_expense")
+            if amount_mode == "all_expense":
+                movement_type = FinancialMovement.MovementType.EXPENSE
+            elif amount_mode == "all_income":
+                movement_type = FinancialMovement.MovementType.INCOME
+            elif amount_mode == "positive_expense":
+                movement_type = FinancialMovement.MovementType.EXPENSE if signed_amount >= 0 else FinancialMovement.MovementType.INCOME
+            else:
+                movement_type = FinancialMovement.MovementType.INCOME if signed_amount >= 0 else FinancialMovement.MovementType.EXPENSE
+            try:
+                amount = abs(signed_amount).quantize(Decimal("0.01"))
+            except InvalidOperation as exc:
+                raise ValueError("valor excede o limite aceito") from exc
+            if amount >= Decimal("1000000000000"):
+                raise ValueError("valor excede o limite aceito")
+            normalized = _normalize_import_description(description)
+            category_kind = Category.Kind.INCOME if movement_type == FinancialMovement.MovementType.INCOME else Category.Kind.EXPENSE
+            if category and category.kind != category_kind:
+                raise ValueError("categoria padrão não corresponde ao tipo desta linha")
+            rule_key = _category_rule_key(description)
+            learned_category = rules.get((category_kind, rule_key))
+            category_for_row = learned_category or (category if category and category.kind == category_kind else None)
+            category_options = [item for item in categories if item.kind == category_kind]
+            reference_column = mapping.get("reference_column")
+            external_id = (raw_row.get(reference_column, "") or "").strip() if reference_column else ""
+            content_payload = "|".join((str(batch.account_id), event_date.isoformat(), movement_type, f"{amount:.2f}", normalized))
+            legacy_reference = hashlib.sha256(content_payload.encode("utf-8")).hexdigest()
+            if external_id:
+                reference_payload = "|".join((str(batch.account_id), "bank_csv_id", external_id))
+            else:
+                reference_payload = content_payload
+            external_reference = hashlib.sha256(reference_payload.encode("utf-8")).hexdigest()
+            parsed.append({
+                "index": index,
+                "valid": True,
+                "duplicate": False,
+                "date": event_date,
+                "description": description,
+                "amount": amount,
+                "movement_type": movement_type,
+                "normalized_description": normalized,
+                "external_reference": external_reference,
+                "legacy_reference": legacy_reference,
+                "category": category_for_row,
+                "category_options": category_options,
+                "category_rule_key": rule_key,
+                "category_source": "memória" if learned_category else ("padrão" if category_for_row else ""),
+                "category_kind": category_kind,
+                "error": "",
+                "possible_card_payment": movement_type == FinancialMovement.MovementType.EXPENSE
+                and _looks_like_card_invoice_payment(description, card_names),
+            })
+        except (ValueError, KeyError) as exc:
+            raw_preview = " · ".join(f"{key}: {value}" for key, value in raw_row.items() if value) or "Linha sem dados"
+            parsed.append({"index": index, "valid": False, "duplicate": False, "error": str(exc), "raw": raw_row, "raw_preview": raw_preview})
+
+    valid_rows = [row for row in parsed if row["valid"]]
+    if valid_rows:
+        references = {reference for row in valid_rows for reference in (row["external_reference"], row["legacy_reference"])}
+        existing_refs = set(FinancialMovement.objects.filter(
+            user=batch.user,
+            external_source=CSV_IMPORT_SOURCE,
+            external_reference__in=references,
+        ).values_list("external_reference", flat=True))
+        dates = [row["date"] for row in valid_rows]
+        existing_rows_query = FinancialMovement.objects.filter(
+            user=batch.user,
+            account=batch.account,
+            competence_date__gte=min(dates),
+            competence_date__lte=max(dates),
+            movement_type__in=[FinancialMovement.MovementType.INCOME, FinancialMovement.MovementType.EXPENSE],
+        ).exclude(external_source=CSV_IMPORT_SOURCE)
+        existing_rows = existing_rows_query.values("competence_date", "movement_type", "amount", "description", "normalized_description")
+        existing_keys = set()
+        for item in existing_rows:
+            desc_key = _normalize_import_description(item["normalized_description"] or item["description"])
+            existing_keys.add((item["competence_date"], item["movement_type"], item["amount"], desc_key))
+        existing_card_payments = list(CardInvoicePayment.objects.filter(
+            user=batch.user,
+            account=batch.account,
+            is_cancelled=False,
+            invoice__is_cancelled=False,
+            paid_date__gte=min(dates),
+            paid_date__lte=max(dates),
+            amount__in=[row["amount"] for row in valid_rows],
+        ).select_related("invoice__card"))
+        seen_refs = set()
+        for row in valid_rows:
+            duplicate_key = (row["date"], row["movement_type"], row["amount"], row["normalized_description"])
+            matching_invoice_payment = next((payment for payment in existing_card_payments
+                if payment.paid_date == row["date"]
+                and payment.amount == row["amount"]
+                and _looks_like_card_invoice_payment(row["description"], [payment.invoice.card.name])), None)
+            row["duplicate"] = (
+                row["external_reference"] in existing_refs
+                or row["legacy_reference"] in existing_refs
+                or duplicate_key in existing_keys
+                or row["external_reference"] in seen_refs
+                or matching_invoice_payment is not None
+            )
+            if matching_invoice_payment is not None:
+                row["duplicate_reason"] = "Pagamento de fatura de cartão já registrado nesta conta."
+            elif row["duplicate"]:
+                row["duplicate_reason"] = "Movimentação já registrada ou repetida no arquivo."
+            seen_refs.add(row["external_reference"])
+    return parsed
+
+
+def card_transaction_snapshot(item):
+    return {
+        "card": item.card.name,
+        "description": item.description,
+        "category": item.category.name,
+        "amount": format(item.amount, "f"),
+        "purchase_date": item.purchase_date.isoformat(),
+        "status": item.get_status_display(),
+        "installment": f"{item.installment_number}/{item.installment_count}" if item.purchase_plan_id else None,
+    }
+
+
+def card_purchase_snapshot(purchase):
+    return {
+        "card": purchase.card.name,
+        "description": purchase.description,
+        "category": purchase.category.name,
+        "total_amount": format(purchase.total_amount, "f"),
+        "purchase_date": purchase.purchase_date.isoformat(),
+        "installment_count": purchase.installment_count,
+        "status": purchase.get_status_display(),
+    }
+
+
+def prepaid_entry_snapshot(entry):
+    return {
+        "card": entry.card.name,
+        "type": entry.get_entry_type_display(),
+        "description": entry.description,
+        "amount": format(entry.amount, "f"),
+        "event_date": entry.event_date.isoformat(),
+        "account": entry.account.name if entry.account_id else None,
+        "category": entry.category.name if entry.category_id else None,
+        "status": entry.get_status_display(),
+    }
+
+
+def _purchase_plan_is_locked(purchase):
+    return purchase.installments.filter(invoice_lines__invoice__is_cancelled=False).exists()
+
+
+def _create_purchase_installments(purchase, user):
+    rows = []
+    for item in installment_schedule(purchase.purchase_date, purchase.total_amount, purchase.installment_count):
+        transaction_item = CardTransaction.objects.create(
+            user=user,
+            purchase_plan=purchase,
+            card=purchase.card,
+            category=purchase.category,
+            description=purchase.description,
+            amount=item["amount"],
+            purchase_date=item["purchase_date"],
+            installment_number=item["number"],
+            installment_count=item["count"],
+            status=purchase.status,
+        )
+        CardTransactionAudit.objects.create(
+            user=user,
+            transaction=transaction_item,
+            action=CardTransactionAudit.Action.CREATED,
+            after=card_transaction_snapshot(transaction_item),
+        )
+        rows.append(transaction_item)
+    return rows
+
+
+@login_required
+def dashboard(request):
+    today = timezone.localdate()
+    try:
+        year = int(request.GET.get("ano", today.year))
+        month = int(request.GET.get("mes", today.month))
+        if not 2000 <= year <= 2100 or not 1 <= month <= 12:
+            raise ValueError
+    except (TypeError, ValueError):
+        year, month = today.year, today.month
+    context = dashboard_snapshot(request.user, year, month, today)
+    context["conversation_form"] = ConversationEntryTextForm()
+    return render(request, "dashboard/home.html", context)
+
+
+def _export_csv_cell(value):
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (dict, list)):
+        value = json.dumps(value, ensure_ascii=False, sort_keys=True)
+    elif isinstance(value, (date, datetime)):
+        value = value.isoformat()
+    else:
+        value = str(value)
+    # Prevent user supplied text from becoming a spreadsheet formula in Excel.
+    if value.lstrip(" \t\r\n").startswith(("=", "+", "-", "@")):
+        value = "'" + value
+    return value
+
+
+@login_required
+def data_export(request):
+    from django.apps import apps
+
+    generated_at = timezone.localtime()
+    archive_buffer = io.BytesIO()
+    exported_tables = []
+
+    with zipfile.ZipFile(archive_buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for model in apps.get_app_config("dashboard").get_models():
+            fields = list(model._meta.concrete_fields)
+            field_names = [field.attname for field in fields]
+            if any(field.name == "user" for field in fields):
+                queryset = model.objects.filter(user_id=request.user.pk)
+            elif model is CardInvoiceLine:
+                queryset = model.objects.filter(invoice__user_id=request.user.pk)
+            else:
+                continue
+
+            csv_buffer = io.StringIO(newline="")
+            writer = csv.writer(csv_buffer, lineterminator="\r\n")
+            writer.writerow(field_names)
+            row_count = 0
+            for obj in queryset.order_by("pk").iterator(chunk_size=1000):
+                writer.writerow(_export_csv_cell(getattr(obj, field_name)) for field_name in field_names)
+                row_count += 1
+
+            file_name = f"dados/{model._meta.model_name}.csv"
+            archive.writestr(file_name, "\ufeff" + csv_buffer.getvalue())
+            exported_tables.append({"arquivo": file_name, "registros": row_count})
+
+        manifest = {
+            "formato": "organizacao-financeira-csv-v1",
+            "gerado_em": generated_at.isoformat(),
+            "tabelas": exported_tables,
+        }
+        archive.writestr("manifesto.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+        archive.writestr(
+            "LEIA-ME.txt",
+            "Exportação dos registros financeiros da conta autenticada.\n"
+            "Cada arquivo em dados/ corresponde a um cadastro ou histórico do sistema.\n"
+            "Campos *_id preservam os vínculos entre arquivos; use os IDs para cruzar os registros.\n"
+            "Campos de data usam ISO 8601; JSON em campos CSV fica serializado como texto.\n"
+            "Textos iniciados por =, +, - ou @ recebem apóstrofo de segurança para evitar fórmulas em planilhas.\n"
+            "O arquivo inclui lançamentos cancelados, previsões, importações e históricos da conta.\n",
+        )
+
+    response = HttpResponse(archive_buffer.getvalue(), content_type="application/zip")
+    response["Content-Disposition"] = f'attachment; filename="organizacao-financeira-{generated_at:%Y%m%d-%H%M%S}.zip"'
+    response["Cache-Control"] = "private, no-store"
+    response["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
+@login_required
+def financial_reports(request):
+    year, month = _selected_period(request)
+    return render(request, "dashboard/reports.html", financial_report_snapshot(request.user, year, month))
+
+
+@login_required
+def debt_list(request):
+    from django.core.paginator import Paginator
+
+    debts = Debt.objects.filter(user=request.user).order_by("-is_active", "next_due_date", "name")
+    for debt in debts:
+        debt.estimate = debt_estimate(debt)
+    paginator = Paginator(debts, 50)
+    page_number = request.GET.get("page")
+    page_obj = paginator.get_page(page_number)
+    active_debts = [debt for debt in page_obj.object_list if debt.is_active]
+    payments = DebtPayment.objects.filter(user=request.user).select_related("debt", "account", "category")
+    card_installments = card_installment_debts(request.user)
+    active_total = sum((debt.current_balance for debt in active_debts), Decimal("0.00"))
+    monthly_total = sum((debt.monthly_payment for debt in active_debts if debt.monthly_payment is not None), Decimal("0.00"))
+    estimated_total = sum((debt.estimate["settlement_estimate"] for debt in active_debts if debt.estimate["settlement_estimate"] is not None), Decimal("0.00"))
+    estimated_count = sum(1 for debt in active_debts if debt.estimate["settlement_estimate"] is not None)
+    return render(request, "dashboard/debts.html", {
+        "debts": page_obj.object_list,
+        "page_obj": page_obj,
+        "payments": payments,
+        "active_total": active_total,
+        "monthly_total": monthly_total,
+        "estimated_total": estimated_total,
+        "estimated_count": estimated_count,
+        "card_installments": card_installments,
+        "card_installments_total": sum((row["open_amount"] for row in card_installments), Decimal("0.00")),
+    })
+
+
+@login_required
+def debt_create(request):
+    form = DebtForm(request.POST or None, user=request.user)
+    if request.method == "POST" and form.is_valid():
+        with transaction.atomic():
+            debt = form.save(commit=False)
+            debt.user = request.user
+            debt.save()
+            DebtAudit.objects.create(
+                user=request.user,
+                debt=debt,
+                action=DebtAudit.Action.CREATED,
+                after=_debt_snapshot(debt),
+            )
+        messages.success(request, "Dívida cadastrada.")
+        return redirect("debt_list")
+    return render(request, "dashboard/debt_form.html", {"form": form, "editing": False})
+
+
+@login_required
+def debt_edit(request, debt_id):
+    debt = get_object_or_404(Debt, user=request.user, pk=debt_id)
+    form = DebtForm(request.POST or None, user=request.user, instance=debt)
+    if request.method == "POST" and form.is_valid():
+        with transaction.atomic():
+            before = _debt_snapshot(debt)
+            debt = form.save()
+            DebtAudit.objects.create(
+                user=request.user,
+                debt=debt,
+                action=DebtAudit.Action.UPDATED,
+                before=before,
+                after=_debt_snapshot(debt),
+            )
+        messages.success(request, "Dívida atualizada; o histórico foi preservado.")
+        return redirect("debt_list")
+    return render(request, "dashboard/debt_form.html", {"form": form, "editing": True, "debt": debt})
+
+
+@login_required
+@require_POST
+def debt_toggle(request, debt_id):
+    with transaction.atomic():
+        debt = get_object_or_404(Debt.objects.select_for_update(), user=request.user, pk=debt_id)
+        before = _debt_snapshot(debt)
+        debt.is_active = not debt.is_active
+        debt.save(update_fields=["is_active", "updated_at"])
+        DebtAudit.objects.create(
+            user=request.user,
+            debt=debt,
+            action=DebtAudit.Action.STATUS_CHANGED,
+            before=before,
+            after=_debt_snapshot(debt),
+        )
+    messages.success(request, "Dívida reativada." if debt.is_active else "Dívida arquivada; os dados e o histórico foram preservados.")
+    return redirect("debt_list")
+
+
+@login_required
+def debt_history(request, debt_id):
+    debt = get_object_or_404(Debt, user=request.user, pk=debt_id)
+    return render(request, "dashboard/debt_history.html", {
+        "debt": debt,
+        "entries": debt.audit_entries.filter(user=request.user),
+    })
+
+
+@login_required
+def debt_payment_create(request, debt_id):
+    debt = get_object_or_404(Debt, user=request.user, pk=debt_id, is_active=True)
+    today = timezone.localdate()
+    payment_date = debt.next_due_date or today
+    initial = {
+        "date": payment_date,
+        "amount": debt.monthly_payment,
+        "status": DebtPayment.Status.PLANNED if payment_date > today else DebtPayment.Status.CONFIRMED,
+    }
+    form = DebtPaymentForm(request.POST or None, user=request.user, debt=debt, initial=initial)
+    if request.method == "POST" and form.is_valid():
+        with transaction.atomic():
+            payment = form.save(commit=False)
+            payment.user = request.user
+            payment.debt = debt
+            payment.save()
+            _sync_debt_payment_movement(payment, request.user, created=True)
+            DebtPaymentAudit.objects.create(
+                user=request.user,
+                payment=payment,
+                action=DebtPaymentAudit.Action.CREATED,
+                after=_debt_payment_snapshot(payment),
+            )
+        messages.success(request, "Pagamento registrado como movimentação; o saldo da dívida continua sendo atualizado manualmente.")
+        return redirect("debt_list")
+    return render(request, "dashboard/debt_payment_form.html", {"form": form, "debt": debt, "editing": False})
+
+
+@login_required
+def debt_payment_edit(request, payment_id):
+    payment = get_object_or_404(DebtPayment.objects.select_related("debt", "movement"), user=request.user, pk=payment_id)
+    if payment.status == DebtPayment.Status.CANCELLED:
+        messages.error(request, "Pagamentos cancelados ficam somente para consulta.")
+        return redirect("debt_list")
+    form = DebtPaymentForm(request.POST or None, user=request.user, debt=payment.debt, instance=payment)
+    if request.method == "POST" and form.is_valid():
+        with transaction.atomic():
+            before = _debt_payment_snapshot(payment)
+            payment = form.save(commit=False)
+            payment.user = request.user
+            payment.debt = form.instance.debt
+            payment.save()
+            _sync_debt_payment_movement(payment, request.user)
+            payment.refresh_from_db()
+            DebtPaymentAudit.objects.create(
+                user=request.user,
+                payment=payment,
+                action=DebtPaymentAudit.Action.UPDATED,
+                before=before,
+                after=_debt_payment_snapshot(payment),
+            )
+        messages.success(request, "Pagamento atualizado; saldo, orçamento e projeção foram sincronizados.")
+        return redirect("debt_list")
+    return render(request, "dashboard/debt_payment_form.html", {"form": form, "debt": payment.debt, "payment": payment, "editing": True})
+
+
+@login_required
+@require_POST
+def debt_payment_cancel(request, payment_id):
+    with transaction.atomic():
+        payment = get_object_or_404(DebtPayment.objects.select_for_update().select_related("debt", "movement"), user=request.user, pk=payment_id)
+        if payment.status != DebtPayment.Status.CANCELLED:
+            before = _debt_payment_snapshot(payment)
+            payment.status = DebtPayment.Status.CANCELLED
+            payment.save(update_fields=["status", "updated_at"])
+            _sync_debt_payment_movement(payment, request.user)
+            DebtPaymentAudit.objects.create(
+                user=request.user,
+                payment=payment,
+                action=DebtPaymentAudit.Action.CANCELLED,
+                before=before,
+                after=_debt_payment_snapshot(payment),
+            )
+    messages.success(request, "Pagamento cancelado; a movimentação vinculada também foi anulada e o histórico foi preservado.")
+    return redirect("debt_list")
+
+
+@login_required
+def debt_payment_history(request, payment_id):
+    payment = get_object_or_404(DebtPayment.objects.select_related("debt"), user=request.user, pk=payment_id)
+    return render(request, "dashboard/debt_payment_history.html", {
+        "payment": payment,
+        "entries": payment.audit_entries.filter(user=request.user),
+    })
+
+
+def _selected_period(request, today=None):
+    today = today or timezone.localdate()
+    source = request.POST if request.method == "POST" else request.GET
+    try:
+        year = int(source.get("ano", source.get("year", today.year)))
+        month = int(source.get("mes", source.get("month", today.month)))
+        if not 2000 <= year <= 2100 or not 1 <= month <= 12:
+            raise ValueError
+    except (TypeError, ValueError):
+        year, month = today.year, today.month
+    return year, month
+
+
+@login_required
+def budget_list(request):
+    today = timezone.localdate()
+    year, month = _selected_period(request, today)
+    return render(
+        request,
+        "dashboard/budgets.html",
+        monthly_budget_snapshot(request.user, year, month, today),
+    )
+
+
+@login_required
+def budget_create(request):
+    today = timezone.localdate()
+    year, month = _selected_period(request, today)
+    form = MonthlyBudgetForm(
+        request.POST or None,
+        user=request.user,
+        initial={"year": year, "month": month},
+    )
+    if request.method == "POST" and form.is_valid():
+        budget = form.save(commit=False)
+        budget.user = request.user
+        budget.save()
+        messages.success(request, "Plano mensal salvo.")
+        query = urlencode({"mes": budget.month, "ano": budget.year})
+        return redirect(f"{reverse('budget_list')}?{query}")
+    has_categories = Category.objects.filter(user=request.user, is_active=True).exists()
+    return render(request, "dashboard/budget_form.html", {"form": form, "editing": False, "has_categories": has_categories})
+
+
+@login_required
+@require_POST
+def budget_copy_previous(request):
+    today = timezone.localdate()
+    year, month = _selected_period(request, today)
+    if (year, month) < (today.year, today.month):
+        messages.error(request, "Só é possível copiar planos para o mês atual ou um mês futuro.")
+        query = urlencode({"mes": month, "ano": year})
+        return redirect(f"{reverse('budget_list')}?{query}")
+
+    previous_year, previous_month = (year - 1, 12) if month == 1 else (year, month - 1)
+    previous_budgets = MonthlyBudget.objects.filter(
+        user=request.user, year=previous_year, month=previous_month
+    ).select_related("category")
+    created = 0
+    skipped = 0
+    for source in previous_budgets:
+        _, was_created = MonthlyBudget.objects.get_or_create(
+            user=request.user,
+            category=source.category,
+            year=year,
+            month=month,
+            defaults={"amount": source.amount, "note": source.note},
+        )
+        created += int(was_created)
+        skipped += int(not was_created)
+
+    if created:
+        messages.success(request, f"{created} novo(s) plano(s) copiado(s); {skipped} plano(s) já existente(s) preservado(s).")
+    else:
+        messages.info(request, "Não havia planos novos para copiar do mês anterior; os valores existentes foram preservados.")
+    query = urlencode({"mes": month, "ano": year})
+    return redirect(f"{reverse('budget_list')}?{query}")
+
+
+@login_required
+def budget_edit(request, budget_id):
+    today = timezone.localdate()
+    budget = get_object_or_404(MonthlyBudget, user=request.user, pk=budget_id)
+    if (budget.year, budget.month) < (today.year, today.month):
+        messages.error(request, "Orçamentos de meses encerrados ficam bloqueados para preservar o histórico.")
+        query = urlencode({"mes": budget.month, "ano": budget.year})
+        return redirect(f"{reverse('budget_list')}?{query}")
+    form = MonthlyBudgetForm(request.POST or None, user=request.user, instance=budget)
+    if request.method == "POST" and form.is_valid():
+        form.save()
+        messages.success(request, "Plano mensal atualizado.")
+        query = urlencode({"mes": budget.month, "ano": budget.year})
+        return redirect(f"{reverse('budget_list')}?{query}")
+    return render(request, "dashboard/budget_form.html", {"form": form, "editing": True, "has_categories": True})
+
+
+@login_required
+@require_POST
+def budget_delete(request, budget_id):
+    today = timezone.localdate()
+    budget = get_object_or_404(MonthlyBudget, user=request.user, pk=budget_id)
+    query = urlencode({"mes": budget.month, "ano": budget.year})
+    if (budget.year, budget.month) < (today.year, today.month):
+        messages.error(request, "Orçamentos de meses encerrados ficam bloqueados para preservar o histórico.")
+    else:
+        budget.delete()
+        messages.success(request, "Plano mensal removido.")
+    return redirect(f"{reverse('budget_list')}?{query}")
+
+
+@login_required
+def budget_recurrence_list(request):
+    today = timezone.localdate()
+    rules = MonthlyBudgetRecurrence.objects.filter(user=request.user).select_related("category")
+    rows = []
+    for rule in rules:
+        start = (rule.start_year, rule.start_month)
+        end = (rule.end_year, rule.end_month) if rule.end_year and rule.end_month else None
+        if start > (today.year, today.month):
+            state = "Futura"
+            can_stop = True
+        elif end and end < (today.year, today.month):
+            state = "Encerrada"
+            can_stop = False
+        else:
+            state = "Ativa"
+            can_stop = True
+        rows.append({"rule": rule, "state": state, "can_stop": can_stop})
+    return render(request, "dashboard/budget_recurrences.html", {"rows": rows})
+
+
+@login_required
+def budget_recurrence_create(request):
+    form = MonthlyBudgetRecurrenceForm(request.POST or None, user=request.user)
+    if request.method == "POST" and form.is_valid():
+        rule = form.save(commit=False)
+        rule.user = request.user
+        rule.save()
+        messages.success(request, "Recorrência mensal criada.")
+        query = urlencode({"mes": rule.start_month, "ano": rule.start_year})
+        return redirect(f"{reverse('budget_list')}?{query}")
+    has_categories = Category.objects.filter(user=request.user, is_active=True).exists()
+    return render(request, "dashboard/budget_recurrence_form.html", {"form": form, "has_categories": has_categories})
+
+
+@login_required
+@require_POST
+def budget_recurrence_stop(request, recurrence_id):
+    today = timezone.localdate()
+    rule = get_object_or_404(MonthlyBudgetRecurrence, user=request.user, pk=recurrence_id)
+    current = (today.year, today.month)
+    start = (rule.start_year, rule.start_month)
+    if start > current:
+        rule.delete()
+        messages.success(request, "Recorrência futura cancelada.")
+    elif rule.end_year is None or (rule.end_year, rule.end_month) > current:
+        rule.end_year, rule.end_month = current
+        rule.save(update_fields=["end_year", "end_month"])
+        messages.success(request, "Recorrência encerrada após o mês atual; o histórico foi preservado.")
+    else:
+        messages.info(request, "Essa recorrência já está encerrada.")
+    return redirect("budget_recurrence_list")
+
+
+@login_required
+def account_list(request):
+    accounts = FinancialAccount.objects.filter(user=request.user)
+    return render(request, "dashboard/accounts.html", {"accounts": accounts})
+
+
+@login_required
+def account_create(request):
+    form = FinancialAccountForm(request.POST or None)
+    form.instance.user = request.user
+    if request.method == "POST" and form.is_valid():
+        form.save()
+        messages.success(request, "Conta cadastrada.")
+        return redirect("account_list")
+    return render(request, "dashboard/account_form.html", {"form": form, "is_edit": False})
+
+
+@login_required
+def account_edit(request, account_id):
+    account = get_object_or_404(FinancialAccount, user=request.user, pk=account_id, is_active=True)
+    form = FinancialAccountForm(request.POST or None, instance=account)
+    if request.method == "POST" and form.is_valid():
+        form.save()
+        messages.success(request, "Conta atualizada.")
+        return redirect("account_list")
+    return render(request, "dashboard/account_form.html", {"form": form, "is_edit": True, "account": account})
+
+
+@login_required
+@require_POST
+def account_toggle(request, account_id):
+    account = get_object_or_404(FinancialAccount, user=request.user, pk=account_id)
+    if account.is_active and FinancialGoal.objects.filter(
+        user=request.user, reserve_account=account, is_active=True
+    ).exists():
+        messages.error(request, "Esta conta é a caixinha de um objetivo ativo. Troque ou arquive o objetivo antes de desativá-la.")
+        return redirect("account_list")
+    if account.is_active and GoalContribution.objects.filter(
+        user=request.user,
+    ).filter(Q(source_account=account) | Q(goal__reserve_account=account)).filter(
+        status=GoalContribution.Status.PLANNED,
+        date__gte=timezone.localdate(),
+    ).exists():
+        messages.error(request, "Esta conta tem aportes ou retiradas planejados. Ajuste esses movimentos antes de desativá-la.")
+        return redirect("account_list")
+    if account.is_active and DebtPayment.objects.filter(
+        user=request.user,
+        account=account,
+        status=DebtPayment.Status.PLANNED,
+        date__gte=timezone.localdate(),
+    ).exists():
+        messages.error(request, "Esta conta tem pagamentos de dívida planejados. Ajuste ou cancele os pagamentos antes de desativá-la.")
+        return redirect("account_list")
+    account.is_active = not account.is_active
+    account.save(update_fields=["is_active", "updated_at"])
+    messages.success(request, "Conta reativada." if account.is_active else "Conta desativada; o histórico foi preservado.")
+    return redirect("account_list")
+
+
+@login_required
+def category_list(request):
+    categories = Category.objects.filter(user=request.user).select_related("parent")
+    return render(request, "dashboard/categories.html", {"categories": categories})
+
+
+@login_required
+def category_create(request):
+    form = CategoryForm(request.POST or None, user=request.user)
+    form.instance.user = request.user
+    if request.method == "POST" and form.is_valid():
+        form.save()
+        messages.success(request, "Categoria cadastrada.")
+        return redirect("category_list")
+    return render(request, "dashboard/category_form.html", {"form": form, "is_edit": False})
+
+
+@login_required
+def category_edit(request, category_id):
+    category = get_object_or_404(Category, user=request.user, pk=category_id, is_active=True)
+    form = CategoryForm(request.POST or None, user=request.user, instance=category)
+    if request.method == "POST" and form.is_valid():
+        form.save()
+        messages.success(request, "Categoria atualizada.")
+        return redirect("category_list")
+    return render(request, "dashboard/category_form.html", {"form": form, "is_edit": True, "category": category})
+
+
+@login_required
+@require_POST
+def category_toggle(request, category_id):
+    category = get_object_or_404(Category, user=request.user, pk=category_id)
+    category.is_active = not category.is_active
+    category.save(update_fields=["is_active"])
+    messages.success(request, "Categoria reativada." if category.is_active else "Categoria desativada; o histórico foi preservado.")
+    return redirect("category_list")
+
+
+@login_required
+def payment_card_list(request):
+    cards = list(PaymentCard.objects.filter(user=request.user).select_related("paying_account"))
+    for card in cards:
+        card.current_balance = prepaid_card_balance(card) if card.card_type == PaymentCard.CardType.PREPAID else None
+    return render(request, "dashboard/cards.html", {"cards": cards})
+
+
+@login_required
+def payment_card_create(request):
+    form = PaymentCardForm(request.POST or None, user=request.user)
+    if request.method == "POST" and form.is_valid():
+        card = form.save(commit=False)
+        card.user = request.user
+        card.save()
+        messages.success(request, "Cartão cadastrado.")
+        return redirect("payment_card_list")
+    has_accounts = FinancialAccount.objects.filter(user=request.user, is_active=True).exists()
+    return render(request, "dashboard/card_form.html", {"form": form, "has_accounts": has_accounts, "is_edit": False})
+
+
+@login_required
+def payment_card_edit(request, card_id):
+    card = get_object_or_404(PaymentCard, user=request.user, pk=card_id, is_active=True)
+    form = PaymentCardForm(request.POST or None, user=request.user, instance=card)
+    if request.method == "POST" and form.is_valid():
+        form.save()
+        messages.success(request, "Cartão atualizado.")
+        return redirect("payment_card_list")
+    has_accounts = FinancialAccount.objects.filter(user=request.user, is_active=True).exists()
+    return render(request, "dashboard/card_form.html", {"form": form, "has_accounts": has_accounts, "is_edit": True, "card": card})
+
+
+@login_required
+@require_POST
+def payment_card_toggle(request, card_id):
+    card = get_object_or_404(PaymentCard, user=request.user, pk=card_id)
+    card.is_active = not card.is_active
+    card.save(update_fields=["is_active", "updated_at"])
+    messages.success(request, "Cartão reativado." if card.is_active else "Cartão desativado; o cadastro foi preservado.")
+    return redirect("payment_card_list")
+
+
+@login_required
+def prepaid_card_entry_list(request):
+    today = timezone.localdate()
+    year, month = _selected_period(request, today)
+    start = date(year, month, 1)
+    end = date(year + (month == 12), 1 if month == 12 else month + 1, 1)
+    entries = PrepaidCardEntry.objects.filter(
+        user=request.user, event_date__gte=start, event_date__lt=end
+    ).select_related("card", "account", "category")
+    cards = list(PaymentCard.objects.filter(
+        user=request.user, card_type=PaymentCard.CardType.PREPAID
+    ).order_by("name"))
+    for card in cards:
+        card.current_balance = prepaid_card_balance(card)
+    month_labels = [
+        "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
+        "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro",
+    ]
+    return render(request, "dashboard/prepaid_entries.html", {
+        "entries": entries,
+        "cards": cards,
+        "period_year": year,
+        "period_month": month,
+        "period_label": f"{month:02d}/{year}",
+        "months": list(enumerate(month_labels, start=1)),
+        "years": range(today.year - 5, today.year + 3),
+    })
+
+
+@login_required
+def prepaid_card_entry_create(request):
+    today = timezone.localdate()
+    initial = {"event_date": today, "status": PrepaidCardEntry.Status.CONFIRMED}
+    if request.GET.get("cartao"):
+        initial["card"] = request.GET["cartao"]
+    form = PrepaidCardEntryForm(request.POST or None, user=request.user, initial=initial)
+    if request.method == "POST" and form.is_valid():
+        entry = form.save(commit=False)
+        entry.user = request.user
+        with transaction.atomic():
+            entry.save()
+            PrepaidCardEntryAudit.objects.create(
+                user=request.user,
+                entry=entry,
+                action=PrepaidCardEntryAudit.Action.CREATED,
+                after=prepaid_entry_snapshot(entry),
+            )
+        messages.success(request, f"{entry.get_entry_type_display()} registrada.")
+        query = urlencode({"mes": entry.event_date.month, "ano": entry.event_date.year})
+        return redirect(f"{reverse('prepaid_entry_list')}?{query}")
+    has_cards = PaymentCard.objects.filter(user=request.user, is_active=True, card_type=PaymentCard.CardType.PREPAID).exists()
+    return render(request, "dashboard/prepaid_entry_form.html", {"form": form, "editing": False, "has_cards": has_cards})
+
+
+@login_required
+def prepaid_card_entry_edit(request, entry_id):
+    entry = get_object_or_404(
+        PrepaidCardEntry.objects.filter(user=request.user).exclude(status=PrepaidCardEntry.Status.CANCELLED),
+        pk=entry_id,
+    )
+    before = prepaid_entry_snapshot(entry)
+    form = PrepaidCardEntryForm(request.POST or None, user=request.user, instance=entry)
+    if request.method == "POST" and form.is_valid():
+        with transaction.atomic():
+            entry = form.save(commit=False)
+            entry.user = request.user
+            entry.save()
+            PrepaidCardEntryAudit.objects.create(
+                user=request.user,
+                entry=entry,
+                action=PrepaidCardEntryAudit.Action.UPDATED,
+                before=before,
+                after=prepaid_entry_snapshot(entry),
+            )
+        messages.success(request, "Lançamento do cartão pré-pago atualizado.")
+        query = urlencode({"mes": entry.event_date.month, "ano": entry.event_date.year})
+        return redirect(f"{reverse('prepaid_entry_list')}?{query}")
+    return render(request, "dashboard/prepaid_entry_form.html", {"form": form, "editing": True, "entry": entry, "has_cards": True})
+
+
+@login_required
+@require_POST
+def prepaid_card_entry_cancel(request, entry_id):
+    with transaction.atomic():
+        entry = get_object_or_404(
+            PrepaidCardEntry.objects.select_for_update().filter(user=request.user).exclude(status=PrepaidCardEntry.Status.CANCELLED),
+            pk=entry_id,
+        )
+        before = prepaid_entry_snapshot(entry)
+        entry.status = PrepaidCardEntry.Status.CANCELLED
+        entry.save(update_fields=["status", "updated_at"])
+        PrepaidCardEntryAudit.objects.create(
+            user=request.user,
+            entry=entry,
+            action=PrepaidCardEntryAudit.Action.CANCELLED,
+            before=before,
+            after=prepaid_entry_snapshot(entry),
+        )
+    messages.success(request, "Lançamento cancelado; o histórico foi preservado.")
+    query = urlencode({"mes": entry.event_date.month, "ano": entry.event_date.year})
+    return redirect(f"{reverse('prepaid_entry_list')}?{query}")
+
+
+@login_required
+def prepaid_card_entry_history(request, entry_id):
+    entry = get_object_or_404(PrepaidCardEntry, user=request.user, pk=entry_id)
+    return render(request, "dashboard/prepaid_entry_history.html", {
+        "entry": entry,
+        "entries": entry.audit_entries.filter(user=request.user),
+    })
+
+
+@login_required
+def csv_import_list(request):
+    batches = CsvImportBatch.objects.filter(user=request.user).select_related("account")
+    return render(request, "dashboard/csv_imports.html", {"batches": batches})
+
+
+@login_required
+def csv_import_rule_list(request):
+    rules = CsvImportCategoryRule.objects.filter(user=request.user).select_related("category", "category__parent")
+    return render(request, "dashboard/csv_import_rules.html", {"rules": rules})
+
+
+@login_required
+def csv_import_rule_create(request):
+    form = CsvImportCategoryRuleForm(request.POST or None, user=request.user)
+    if request.method == "POST" and form.is_valid():
+        form.save()
+        messages.success(request, "Regra de categoria salva.")
+        return redirect("csv_import_rule_list")
+    return render(request, "dashboard/csv_import_rule_form.html", {"form": form, "title": "Nova regra de categoria"})
+
+
+@login_required
+def csv_import_rule_edit(request, rule_id):
+    rule = get_object_or_404(CsvImportCategoryRule, user=request.user, pk=rule_id)
+    form = CsvImportCategoryRuleForm(request.POST or None, instance=rule, user=request.user)
+    if request.method == "POST" and form.is_valid():
+        form.save()
+        messages.success(request, "Regra atualizada.")
+        return redirect("csv_import_rule_list")
+    return render(request, "dashboard/csv_import_rule_form.html", {"form": form, "title": "Editar regra de categoria"})
+
+
+@login_required
+@require_POST
+def csv_import_rule_delete(request, rule_id):
+    rule = get_object_or_404(CsvImportCategoryRule, user=request.user, pk=rule_id)
+    rule.delete()
+    messages.success(request, "Regra removida da memória de importação.")
+    return redirect("csv_import_rule_list")
+
+
+@login_required
+def csv_import_create(request):
+    form = CsvImportUploadForm(request.POST or None, request.FILES or None, user=request.user)
+    if request.method == "POST" and form.is_valid():
+        uploaded = form.cleaned_data["file"]
+        raw = uploaded.read(1_000_001)
+        if len(raw) > 1_000_000:
+            form.add_error("file", "O arquivo deve ter até 1 MB.")
+        else:
+            try:
+                extension = os.path.splitext(uploaded.name)[1].lower()
+                if extension in {".ofx", ".qfx"}:
+                    headers, rows = _read_ofx(raw)
+                    delimiter = ""
+                    header_row_number = 1
+                    file_format = CsvImportBatch.FileFormat.OFX
+                else:
+                    delimiter, headers, rows, header_row_number = _read_csv(raw, form.cleaned_data["delimiter"])
+                    file_format = CsvImportBatch.FileFormat.CSV
+            except ValueError as exc:
+                form.add_error("file", str(exc))
+            else:
+                batch = CsvImportBatch.objects.create(
+                    user=request.user,
+                    account=form.cleaned_data["account"],
+                    file_name=os.path.basename(uploaded.name)[:255],
+                    file_format=file_format,
+                    delimiter=delimiter,
+                    header_row_number=header_row_number,
+                    headers=headers,
+                    rows=rows,
+                    row_count=len(rows),
+                )
+                messages.success(request, f"Arquivo lido: {len(rows)} linha(s). Revise o mapeamento antes de importar.")
+                return redirect("csv_import_map", batch_id=batch.pk)
+    return render(request, "dashboard/csv_import_upload.html", {"form": form})
+
+
+@login_required
+def csv_import_map(request, batch_id):
+    batch = get_object_or_404(CsvImportBatch.objects.select_related("account"), user=request.user, pk=batch_id)
+    form = CsvImportMappingForm(request.POST or None, user=request.user, batch=batch, initial=batch.mapping or None)
+    if request.method == "POST":
+        if batch.status == CsvImportBatch.Status.IMPORTED:
+            messages.error(request, "Este lote já foi importado e não pode ser alterado.")
+            return redirect("csv_import_map", batch_id=batch.pk)
+        if form.is_valid():
+            batch.mapping = {key: value for key, value in form.cleaned_data.items()}
+            batch.status = CsvImportBatch.Status.MAPPED
+            batch.save(update_fields=["mapping", "status"])
+            return redirect("csv_import_map", batch_id=batch.pk)
+    preview = _preview_csv_batch(batch) if batch.mapping and batch.status in {CsvImportBatch.Status.MAPPED, CsvImportBatch.Status.IMPORTED} else None
+    return render(request, "dashboard/csv_import_map.html", {
+        "batch": batch,
+        "form": form,
+        "preview": preview,
+        "is_imported": batch.status == CsvImportBatch.Status.IMPORTED,
+        "category_rule_count": CsvImportCategoryRule.objects.filter(user=request.user).count(),
+    })
+
+
+@login_required
+@require_POST
+def csv_import_commit(request, batch_id):
+    selected = set()
+    for raw_index in request.POST.getlist("selected_rows"):
+        try:
+            selected.add(int(raw_index))
+        except (TypeError, ValueError):
+            continue
+    with transaction.atomic():
+        batch = get_object_or_404(
+            CsvImportBatch.objects.select_for_update().select_related("account"),
+            user=request.user,
+            pk=batch_id,
+            status=CsvImportBatch.Status.MAPPED,
+        )
+        preview = _preview_csv_batch(batch)
+        eligible = {row["index"]: row for row in preview if row["valid"] and not row["duplicate"]}
+        if not selected.intersection(eligible):
+            messages.error(request, "Selecione ao menos uma linha válida e sem duplicidade para importar.")
+            return redirect("csv_import_map", batch_id=batch.pk)
+
+        for index in sorted(selected.intersection(eligible)):
+            row = eligible[index]
+            category_field = f"category_{index}"
+            category_id = (request.POST.get(category_field) or "").strip()
+            category = None if category_field in request.POST else row.get("category")
+            if category_id:
+                category = Category.objects.filter(
+                    user=request.user,
+                    is_active=True,
+                    kind=row["category_kind"],
+                    pk=category_id,
+                ).first()
+                if category is None:
+                    messages.error(request, "Uma categoria selecionada não é válida para esta linha. Nenhuma linha foi importada.")
+                    return redirect("csv_import_map", batch_id=batch.pk)
+            row["selected_category"] = category
+
+        imported_count = 0
+        for index in sorted(selected.intersection(eligible)):
+            row = eligible[index]
+            movement, created = FinancialMovement.objects.get_or_create(
+                user=request.user,
+                external_source=CSV_IMPORT_SOURCE,
+                external_reference=row["external_reference"],
+                defaults={
+                    "description": row["description"],
+                    "normalized_description": row["normalized_description"],
+                    "original_description": row["description"],
+                    "amount": row["amount"],
+                    "currency": "BRL",
+                    "movement_type": row["movement_type"],
+                    "status": FinancialMovement.Status.CONFIRMED,
+                    "source": FinancialMovement.Source.IMPORT,
+                    "competence_date": row["date"],
+                    "settlement_date": row["date"],
+                    "account": batch.account,
+                    "category": row.get("selected_category"),
+                },
+            )
+            if created:
+                FinancialMovementAudit.objects.create(
+                    user=request.user,
+                    movement=movement,
+                    action=FinancialMovementAudit.Action.CREATED,
+                    after=movement_snapshot(movement),
+                )
+                imported_count += 1
+
+        learned = {}
+        for index in sorted(selected.intersection(eligible)):
+            row = eligible[index]
+            key = (row["category_kind"], row["category_rule_key"])
+            learned.setdefault(key, set()).add(str(row["selected_category"].pk) if row.get("selected_category") else "")
+        for (kind, description_key), category_ids in learned.items():
+            if len(category_ids) == 1 and "" in category_ids:
+                CsvImportCategoryRule.objects.filter(user=request.user, kind=kind, description_key=description_key).delete()
+            elif len(category_ids) == 1:
+                category_id = next(iter(category_ids))
+                rule, created = CsvImportCategoryRule.objects.get_or_create(
+                    user=request.user,
+                    kind=kind,
+                    description_key=description_key,
+                    defaults={"category_id": category_id, "use_count": 1, "last_used_at": timezone.now()},
+                )
+                if not created:
+                    rule.category_id = category_id
+                    rule.use_count += 1
+                    rule.last_used_at = timezone.now()
+                    rule.save(update_fields=["category", "use_count", "last_used_at", "updated_at"])
+            else:
+                CsvImportCategoryRule.objects.filter(user=request.user, kind=kind, description_key=description_key).delete()
+        batch.status = CsvImportBatch.Status.IMPORTED
+        batch.imported_count = imported_count
+        batch.duplicate_count = sum(1 for row in preview if row["valid"] and row["duplicate"])
+        batch.skipped_count = batch.row_count - imported_count
+        batch.imported_at = timezone.now()
+        batch.save(update_fields=["status", "imported_count", "duplicate_count", "skipped_count", "imported_at"])
+    messages.success(request, f"Importação concluída: {imported_count} movimentação(ões) criada(s); linhas não selecionadas, inválidas ou duplicadas foram ignoradas.")
+    return redirect("csv_import_list")
+
+
+@login_required
+def goal_list(request):
+    goals = list(FinancialGoal.objects.filter(user=request.user).select_related("reserve_account").order_by("-is_active", "target_date", "name"))
+    for goal in goals:
+        contributions = goal.contributions.filter(user=request.user)
+        confirmed = contributions.filter(status=GoalContribution.Status.CONFIRMED)
+        planned = contributions.filter(status=GoalContribution.Status.PLANNED)
+        goal.confirmed_total = goal.initial_saved
+        goal.confirmed_total += sum(confirmed.filter(direction=GoalContribution.Direction.DEPOSIT).values_list("amount", flat=True), Decimal("0.00"))
+        goal.confirmed_total -= sum(confirmed.filter(direction=GoalContribution.Direction.WITHDRAWAL).values_list("amount", flat=True), Decimal("0.00"))
+        goal.planned_deposits = sum(planned.filter(direction=GoalContribution.Direction.DEPOSIT).values_list("amount", flat=True), Decimal("0.00"))
+        goal.planned_withdrawals = sum(planned.filter(direction=GoalContribution.Direction.WITHDRAWAL).values_list("amount", flat=True), Decimal("0.00"))
+        goal.remaining_amount = max(goal.target_amount - goal.confirmed_total, Decimal("0.00"))
+        goal.progress_percent = min(int(goal.confirmed_total * 100 / goal.target_amount), 100)
+        goal.contribution_rows = contributions.order_by("-date", "-created_at")
+    has_accounts = FinancialAccount.objects.filter(user=request.user, is_active=True).exclude(
+        account_type=FinancialAccount.AccountType.PREPAID
+    ).count() >= 2
+    return render(request, "dashboard/goals.html", {"goals": goals, "has_accounts": has_accounts})
+
+
+@login_required
+def goal_create(request):
+    form = FinancialGoalForm(request.POST or None, user=request.user)
+    if request.method == "POST" and form.is_valid():
+        goal = form.save(commit=False)
+        goal.user = request.user
+        goal.save()
+        messages.success(request, "Objetivo criado.")
+        return redirect("goal_list")
+    has_accounts = FinancialAccount.objects.filter(user=request.user, is_active=True).exclude(
+        account_type=FinancialAccount.AccountType.PREPAID
+    ).count() >= 2
+    return render(request, "dashboard/goal_form.html", {"form": form, "editing": False, "has_accounts": has_accounts})
+
+
+@login_required
+def goal_edit(request, goal_id):
+    goal = get_object_or_404(FinancialGoal, user=request.user, pk=goal_id)
+    form = FinancialGoalForm(request.POST or None, user=request.user, instance=goal)
+    if goal.contributions.exists():
+        form.fields["reserve_account"].disabled = True
+        form.fields["reserve_account"].help_text = "A conta de reserva fica fixa após registrar aportes, para preservar o histórico das transferências."
+        form.fields["initial_saved"].disabled = True
+        form.fields["initial_saved"].help_text = "O saldo inicial fica fixo após registrar aportes, para preservar a conciliação da caixinha."
+    if request.method == "POST" and form.is_valid():
+        form.save()
+        messages.success(request, "Objetivo atualizado.")
+        return redirect("goal_list")
+    return render(request, "dashboard/goal_form.html", {"form": form, "editing": True, "goal": goal, "has_accounts": True})
+
+
+@login_required
+@require_POST
+def goal_toggle(request, goal_id):
+    goal = get_object_or_404(FinancialGoal, user=request.user, pk=goal_id)
+    goal.is_active = not goal.is_active
+    goal.save(update_fields=["is_active", "updated_at"])
+    messages.success(request, "Objetivo reativado." if goal.is_active else "Objetivo arquivado; contribuições e histórico foram preservados.")
+    return redirect("goal_list")
+
+
+@login_required
+def goal_contribution_create(request, goal_id):
+    goal = get_object_or_404(FinancialGoal, user=request.user, pk=goal_id, is_active=True)
+    form = GoalContributionForm(request.POST or None, user=request.user, goal=goal, initial={"date": timezone.localdate(), "status": GoalContribution.Status.CONFIRMED})
+    if request.method == "POST" and form.is_valid():
+        with transaction.atomic():
+            contribution = form.save(commit=False)
+            contribution.user = request.user
+            contribution.goal = goal
+            contribution.save()
+            _sync_goal_contribution_movement(contribution, request.user, created=True)
+            GoalContributionAudit.objects.create(
+                user=request.user,
+                contribution=contribution,
+                action=GoalContributionAudit.Action.CREATED,
+                after=_goal_contribution_snapshot(contribution),
+            )
+        messages.success(request, "Aporte registrado; a transferência foi lançada nas contas de origem e destino.")
+        return redirect("goal_list")
+    return render(request, "dashboard/goal_contribution_form.html", {"form": form, "goal": goal, "editing": False})
+
+
+@login_required
+def goal_contribution_edit(request, contribution_id):
+    contribution = get_object_or_404(GoalContribution.objects.select_related("goal", "movement"), user=request.user, pk=contribution_id)
+    if contribution.status == GoalContribution.Status.CANCELLED:
+        messages.error(request, "Aportes cancelados ficam somente para consulta.")
+        return redirect("goal_list")
+    form = GoalContributionForm(request.POST or None, user=request.user, goal=contribution.goal, instance=contribution)
+    if request.method == "POST" and form.is_valid():
+        with transaction.atomic():
+            before = _goal_contribution_snapshot(contribution)
+            contribution = form.save(commit=False)
+            contribution.user = request.user
+            contribution.goal = form.instance.goal
+            contribution.save()
+            _sync_goal_contribution_movement(contribution, request.user)
+            contribution.refresh_from_db()
+            GoalContributionAudit.objects.create(
+                user=request.user,
+                contribution=contribution,
+                action=GoalContributionAudit.Action.UPDATED,
+                before=before,
+                after=_goal_contribution_snapshot(contribution),
+            )
+        messages.success(request, "Aporte atualizado; a transferência e a projeção foram sincronizadas.")
+        return redirect("goal_list")
+    return render(request, "dashboard/goal_contribution_form.html", {"form": form, "goal": contribution.goal, "contribution": contribution, "editing": True})
+
+
+@login_required
+@require_POST
+def goal_contribution_cancel(request, contribution_id):
+    with transaction.atomic():
+        contribution = get_object_or_404(GoalContribution.objects.select_for_update().select_related("goal", "movement"), user=request.user, pk=contribution_id)
+        if contribution.status != GoalContribution.Status.CANCELLED:
+            before = _goal_contribution_snapshot(contribution)
+            contribution.status = GoalContribution.Status.CANCELLED
+            contribution.save(update_fields=["status", "updated_at"])
+            _sync_goal_contribution_movement(contribution, request.user)
+            GoalContributionAudit.objects.create(
+                user=request.user,
+                contribution=contribution,
+                action=GoalContributionAudit.Action.CANCELLED,
+                before=before,
+                after=_goal_contribution_snapshot(contribution),
+            )
+    messages.success(request, "Aporte cancelado e transferência anulada; o histórico foi preservado.")
+    return redirect("goal_list")
+
+
+@login_required
+def goal_contribution_history(request, contribution_id):
+    contribution = get_object_or_404(GoalContribution.objects.select_related("goal"), user=request.user, pk=contribution_id)
+    return render(request, "dashboard/goal_contribution_history.html", {
+        "contribution": contribution,
+        "entries": contribution.audit_entries.filter(user=request.user),
+    })
+
+
+@login_required
+def card_transaction_list(request):
+    from django.core.paginator import Paginator
+
+    today = timezone.localdate()
+    year, month = _selected_period(request, today)
+    start = date(year, month, 1)
+    end = date(year + (month == 12), 1 if month == 12 else month + 1, 1)
+    transactions = CardTransaction.objects.filter(
+        user=request.user, purchase_date__gte=start, purchase_date__lt=end
+    ).select_related("card", "category", "purchase_plan").order_by("-purchase_date", "-created_at")
+    paginator = Paginator(transactions, 50)
+    page_number = request.GET.get("page")
+    page_obj = paginator.get_page(page_number)
+    month_labels = [
+        "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
+        "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro",
+    ]
+    return render(request, "dashboard/card_transactions.html", {
+        "transactions": page_obj.object_list,
+        "page_obj": page_obj,
+        "period_year": year,
+        "period_month": month,
+        "period_label": f"{month:02d}/{year}",
+        "months": list(enumerate(month_labels, start=1)),
+        "years": range(today.year - 5, today.year + 3),
+    })
+
+
+@login_required
+def card_transaction_create(request):
+    today = timezone.localdate()
+    form = CardPurchaseForm(request.POST or None, user=request.user, initial={
+        "purchase_date": today,
+        "status": CardPurchase.Status.CONFIRMED,
+    })
+    if request.method == "POST" and form.is_valid():
+        purchase = form.save(commit=False)
+        purchase.user = request.user
+        purchase.status = form.cleaned_data["status"]
+        with transaction.atomic():
+            purchase.save()
+            installments = _create_purchase_installments(purchase, request.user)
+            CardPurchaseAudit.objects.create(
+                user=request.user,
+                purchase=purchase,
+                action=CardPurchaseAudit.Action.CREATED,
+                after=card_purchase_snapshot(purchase),
+            )
+        if purchase.installment_count > 1:
+            state = "realizadas" if purchase.status == CardPurchase.Status.CONFIRMED else "previstas"
+            messages.success(request, f"Compra registrada em {purchase.installment_count} parcelas, somando R$ {purchase.total_amount:.2f}; todas foram marcadas como {state}.")
+        else:
+            messages.success(request, "Compra realizada registrada." if purchase.status == CardPurchase.Status.CONFIRMED else "Previsão de compra registrada.")
+        query = urlencode({"mes": purchase.purchase_date.month, "ano": purchase.purchase_date.year})
+        return redirect(f"{reverse('card_transaction_list')}?{query}")
+    has_cards = PaymentCard.objects.filter(user=request.user, is_active=True, card_type=PaymentCard.CardType.CREDIT).exists()
+    has_categories = Category.objects.filter(user=request.user, is_active=True, kind=Category.Kind.EXPENSE).exists()
+    return render(request, "dashboard/card_transaction_form.html", {
+        "form": form, "editing": False, "has_cards": has_cards, "has_categories": has_categories,
+    })
+
+
+@login_required
+def card_transaction_edit(request, transaction_id):
+    transaction_item = get_object_or_404(
+        CardTransaction.objects.select_related("purchase_plan").filter(user=request.user).exclude(status=CardTransaction.Status.CANCELLED),
+        pk=transaction_id,
+    )
+    if transaction_item.purchase_plan_id:
+        purchase = transaction_item.purchase_plan
+        before = card_purchase_snapshot(purchase)
+        form = CardPurchaseForm(request.POST or None, user=request.user, instance=purchase)
+        if request.method == "POST" and form.is_valid():
+            if _purchase_plan_is_locked(purchase):
+                form.add_error(None, "Esta compra tem parcelas em fatura fechada. Anule a fatura antes de alterar o parcelamento.")
+            else:
+                with transaction.atomic():
+                    previous_installments = list(purchase.installments.select_for_update().exclude(status=CardTransaction.Status.CANCELLED))
+                    for old_item in previous_installments:
+                        old_snapshot = card_transaction_snapshot(old_item)
+                        old_item.status = CardTransaction.Status.CANCELLED
+                        old_item.save(update_fields=["status", "updated_at"])
+                        CardTransactionAudit.objects.create(
+                            user=request.user,
+                            transaction=old_item,
+                            action=CardTransactionAudit.Action.CANCELLED,
+                            before=old_snapshot,
+                            after=card_transaction_snapshot(old_item),
+                        )
+                    purchase = form.save(commit=False)
+                    purchase.user = request.user
+                    purchase.status = form.cleaned_data["status"]
+                    purchase.save()
+                    _create_purchase_installments(purchase, request.user)
+                    CardPurchaseAudit.objects.create(
+                        user=request.user,
+                        purchase=purchase,
+                        action=CardPurchaseAudit.Action.UPDATED,
+                        before=before,
+                        after=card_purchase_snapshot(purchase),
+                    )
+                messages.success(request, "Compra e todas as parcelas foram atualizadas; as parcelas anteriores continuam no histórico.")
+                query = urlencode({"mes": purchase.purchase_date.month, "ano": purchase.purchase_date.year})
+                return redirect(f"{reverse('card_transaction_list')}?{query}")
+        has_cards = PaymentCard.objects.filter(user=request.user, is_active=True, card_type=PaymentCard.CardType.CREDIT).exists()
+        has_categories = Category.objects.filter(user=request.user, is_active=True, kind=Category.Kind.EXPENSE).exists()
+        return render(request, "dashboard/card_transaction_form.html", {
+            "form": form, "editing": True, "transaction": transaction_item, "purchase": purchase,
+            "has_cards": has_cards, "has_categories": has_categories,
+        })
+
+    before = card_transaction_snapshot(transaction_item)
+    form = CardTransactionForm(request.POST or None, user=request.user, instance=transaction_item)
+    if request.method == "POST" and form.is_valid():
+        transaction_item = form.save(commit=False)
+        transaction_item.status = form.cleaned_data["status"]
+        with transaction.atomic():
+            transaction_item.save()
+            CardTransactionAudit.objects.create(
+                user=request.user,
+                transaction=transaction_item,
+                action=CardTransactionAudit.Action.UPDATED,
+                before=before,
+                after=card_transaction_snapshot(transaction_item),
+            )
+        messages.success(request, "Compra atualizada; previsão e realizado foram ajustados conforme a situação escolhida.")
+        query = urlencode({"mes": transaction_item.purchase_date.month, "ano": transaction_item.purchase_date.year})
+        return redirect(f"{reverse('card_transaction_list')}?{query}")
+    has_cards = PaymentCard.objects.filter(user=request.user, is_active=True, card_type=PaymentCard.CardType.CREDIT).exists()
+    has_categories = Category.objects.filter(user=request.user, is_active=True, kind=Category.Kind.EXPENSE).exists()
+    return render(request, "dashboard/card_transaction_form.html", {
+        "form": form, "editing": True, "transaction": transaction_item,
+        "has_cards": has_cards, "has_categories": has_categories,
+    })
+
+
+@login_required
+@require_POST
+def card_transaction_cancel(request, transaction_id):
+    with transaction.atomic():
+        transaction_item = get_object_or_404(
+            CardTransaction.objects.select_for_update().select_related("purchase_plan").filter(user=request.user).exclude(status=CardTransaction.Status.CANCELLED),
+            pk=transaction_id,
+        )
+        if transaction_item.purchase_plan_id:
+            purchase = CardPurchase.objects.select_for_update().get(pk=transaction_item.purchase_plan_id, user=request.user)
+            if _purchase_plan_is_locked(purchase):
+                messages.error(request, "Esta compra tem parcelas em fatura fechada. Anule a fatura antes de cancelar o parcelamento.")
+                query = urlencode({"mes": transaction_item.purchase_date.month, "ano": transaction_item.purchase_date.year})
+                return redirect(f"{reverse('card_transaction_list')}?{query}")
+            before = card_purchase_snapshot(purchase)
+            rows = list(purchase.installments.select_for_update().exclude(status=CardTransaction.Status.CANCELLED))
+            purchase.status = CardPurchase.Status.CANCELLED
+            purchase.save(update_fields=["status", "updated_at"])
+            for row in rows:
+                row_before = card_transaction_snapshot(row)
+                row.status = CardTransaction.Status.CANCELLED
+                row.save(update_fields=["status", "updated_at"])
+                CardTransactionAudit.objects.create(
+                    user=request.user,
+                    transaction=row,
+                    action=CardTransactionAudit.Action.CANCELLED,
+                    before=row_before,
+                    after=card_transaction_snapshot(row),
+                )
+            CardPurchaseAudit.objects.create(
+                user=request.user,
+                purchase=purchase,
+                action=CardPurchaseAudit.Action.CANCELLED,
+                before=before,
+                after=card_purchase_snapshot(purchase),
+            )
+            messages.success(request, "Compra e todas as parcelas foram canceladas; os registros foram preservados no histórico.")
+            query = urlencode({"mes": purchase.purchase_date.month, "ano": purchase.purchase_date.year})
+            return redirect(f"{reverse('card_transaction_list')}?{query}")
+
+        if CardInvoice.objects.filter(
+            user=request.user,
+            card=transaction_item.card,
+            is_cancelled=False,
+            period_start__lte=transaction_item.purchase_date,
+            closing_date__gte=transaction_item.purchase_date,
+        ).exists():
+            messages.error(request, "Esta compra pertence a uma fatura fechada e não pode ser cancelada.")
+            query = urlencode({"mes": transaction_item.purchase_date.month, "ano": transaction_item.purchase_date.year})
+            return redirect(f"{reverse('card_transaction_list')}?{query}")
+        before = card_transaction_snapshot(transaction_item)
+        transaction_item.status = CardTransaction.Status.CANCELLED
+        transaction_item.save(update_fields=["status", "updated_at"])
+        CardTransactionAudit.objects.create(
+            user=request.user,
+            transaction=transaction_item,
+            action=CardTransactionAudit.Action.CANCELLED,
+            before=before,
+            after=card_transaction_snapshot(transaction_item),
+        )
+    messages.success(request, "Compra cancelada; o registro foi mantido para consulta.")
+    query = urlencode({"mes": transaction_item.purchase_date.month, "ano": transaction_item.purchase_date.year})
+    return redirect(f"{reverse('card_transaction_list')}?{query}")
+
+
+@login_required
+def card_transaction_history(request, transaction_id):
+    transaction_item = get_object_or_404(CardTransaction.objects.select_related("purchase_plan"), user=request.user, pk=transaction_id)
+    entries = transaction_item.audit_entries.filter(user=request.user)
+    purchase_entries = transaction_item.purchase_plan.audit_entries.filter(user=request.user) if transaction_item.purchase_plan_id else []
+    return render(request, "dashboard/card_transaction_history.html", {
+        "transaction": transaction_item,
+        "entries": entries,
+        "purchase_entries": purchase_entries,
+    })
+
+
+@login_required
+def card_invoice_list(request):
+    today = timezone.localdate()
+    year, month = _selected_period(request, today)
+    month_labels = [
+        "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
+        "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro",
+    ]
+    statements = card_statement_snapshot(request.user, year, month, today)
+    active_statements = [row for row in statements if not row.get("is_voided")]
+    return render(request, "dashboard/card_invoices.html", {
+        "statements": statements,
+        "realized_total": sum((row["realized"] for row in active_statements), Decimal("0.00")),
+        "forecast_total": sum((row["forecast"] for row in active_statements), Decimal("0.00")),
+        "projected_total": sum((row["projected_total"] for row in active_statements), Decimal("0.00")),
+        "paid_total": sum((row["paid_amount"] for row in active_statements), Decimal("0.00")),
+        "balance_due_total": sum((row["balance_due"] for row in active_statements), Decimal("0.00")),
+        "period_year": year,
+        "period_month": month,
+        "period_label": f"{month_labels[month - 1]} de {year}",
+        "months": list(enumerate(month_labels, start=1)),
+        "years": range(2000, max(today.year + 2, year + 1)),
+    })
+
+
+@login_required
+@require_POST
+def card_invoice_close(request, card_id):
+    try:
+        requested_close = date.fromisoformat(request.POST.get("closing_date", ""))
+    except ValueError:
+        messages.error(request, "Data de fechamento inválida.")
+        return redirect("card_invoice_list")
+
+    today = timezone.localdate()
+    if requested_close >= today:
+        messages.error(request, "Só é possível fechar a fatura depois que o dia de fechamento tiver passado.")
+        return redirect(f"{reverse('card_invoice_list')}?mes={requested_close.month}&ano={requested_close.year}")
+
+    with transaction.atomic():
+        card = get_object_or_404(
+            PaymentCard.objects.select_for_update(),
+            user=request.user,
+            pk=card_id,
+            card_type=PaymentCard.CardType.CREDIT,
+        )
+        existing = CardInvoice.objects.filter(user=request.user, card=card, closing_date=requested_close, is_cancelled=False).first()
+        if existing:
+            messages.info(request, "Esta fatura já foi fechada.")
+            due_date = existing.due_date
+        else:
+            period_start, closing_date, due_date = invoice_dates(requested_close, card.closing_day, card.due_day)
+            if closing_date != requested_close:
+                messages.error(request, "A data informada não corresponde ao dia de fechamento deste cartão.")
+                return redirect("card_invoice_list")
+
+            items = list(CardTransaction.objects.select_for_update().filter(
+                user=request.user,
+                card=card,
+                purchase_date__gte=period_start,
+                purchase_date__lte=closing_date,
+            ).exclude(status=CardTransaction.Status.CANCELLED))
+            pending = [item for item in items if item.status == CardTransaction.Status.PLANNED]
+            if pending:
+                messages.error(request, "Há previsões neste ciclo. Marque as compras que ocorreram como realizadas ou cancele as que não ocorreram antes de fechar.")
+                due_date = None
+            else:
+                realized = [item for item in items if item.status == CardTransaction.Status.CONFIRMED]
+                total = sum((item.amount for item in realized), Decimal("0.00"))
+                if not realized or total <= 0:
+                    messages.error(request, "Não há compras realizadas para fechar neste ciclo.")
+                    due_date = None
+                else:
+                    invoice = CardInvoice.objects.create(
+                        user=request.user,
+                        card=card,
+                        period_start=period_start,
+                        closing_date=closing_date,
+                        due_date=due_date,
+                        amount=total,
+                        revision=(CardInvoice.objects.filter(user=request.user, card=card, closing_date=closing_date).aggregate(max_revision=Max("revision"))["max_revision"] or 0) + 1,
+                    )
+                    CardInvoiceLine.objects.bulk_create([
+                        CardInvoiceLine(
+                            invoice=invoice,
+                            transaction=item,
+                            amount=item.amount,
+                            description_snapshot=(
+                                f"{item.description} · parcela {item.installment_number}/{item.installment_count}"
+                                if item.purchase_plan_id else item.description
+                            ),
+                            category_snapshot=item.category.name,
+                            purchase_date_snapshot=item.purchase_date,
+                            status_snapshot=item.status,
+                        )
+                        for item in realized
+                    ])
+                    messages.success(request, "Fatura fechada; o valor ficou congelado para pagamento.")
+
+    if due_date:
+        return redirect(f"{reverse('card_invoice_list')}?mes={due_date.month}&ano={due_date.year}")
+    return redirect("card_invoice_list")
+
+
+@login_required
+@require_POST
+def card_invoice_cancel(request, invoice_id):
+    with transaction.atomic():
+        invoice = get_object_or_404(
+            CardInvoice.objects.select_for_update(),
+            user=request.user,
+            pk=invoice_id,
+            is_cancelled=False,
+        )
+        has_active_payment = CardInvoicePayment.objects.filter(invoice=invoice, is_cancelled=False).exists()
+        if has_active_payment:
+            messages.error(request, "Cancele primeiro o pagamento antes de anular a fatura.")
+            return redirect(f"{reverse('card_invoice_list')}?mes={invoice.due_date.month}&ano={invoice.due_date.year}")
+        invoice.is_cancelled = True
+        invoice.voided_at = timezone.now()
+        invoice.save(update_fields=["is_cancelled", "voided_at", "updated_at"])
+    messages.success(request, "Fatura anulada e preservada no histórico. Os lançamentos podem ser corrigidos e fechados novamente.")
+    return redirect(f"{reverse('card_invoice_list')}?mes={invoice.due_date.month}&ano={invoice.due_date.year}")
+
+
+@login_required
+def card_invoice_payment(request, invoice_id):
+    invoice = get_object_or_404(
+        CardInvoice.objects.select_related("card", "card__paying_account"),
+        user=request.user,
+        pk=invoice_id,
+        is_cancelled=False,
+    )
+    payment = CardInvoicePayment.objects.filter(invoice=invoice).first()
+    form = CardInvoicePaymentForm(request.POST or None, user=request.user, invoice=invoice, instance=payment)
+    if request.method == "POST" and form.is_valid():
+        with transaction.atomic():
+            payment_item = form.save(commit=False)
+            payment_item.user = request.user
+            payment_item.invoice = invoice
+            payment_item.amount = invoice.amount
+            payment_item.is_cancelled = False
+            payment_item.save()
+        messages.success(request, "Pagamento integral da fatura registrado; ele altera o saldo da conta, sem lançar a compra novamente como despesa.")
+        return redirect(f"{reverse('card_invoice_list')}?mes={invoice.due_date.month}&ano={invoice.due_date.year}")
+    return render(request, "dashboard/card_invoice_payment_form.html", {
+        "form": form,
+        "invoice": invoice,
+        "payment": payment,
+    })
+
+
+@login_required
+@require_POST
+def card_invoice_payment_cancel(request, invoice_id):
+    payment = get_object_or_404(CardInvoicePayment, user=request.user, invoice_id=invoice_id, is_cancelled=False)
+    payment.is_cancelled = True
+    payment.save(update_fields=["is_cancelled", "updated_at"])
+    messages.success(request, "Pagamento cancelado; o débito foi removido do saldo e a fatura voltou a ficar em aberto.")
+    return redirect(f"{reverse('card_invoice_list')}?mes={payment.invoice.due_date.month}&ano={payment.invoice.due_date.year}")
+
+
+@login_required
+def movement_list(request):
+    from django.core.paginator import Paginator
+
+    movements = FinancialMovement.objects.filter(user=request.user).select_related(
+        "account",
+        "category",
+        "destination_account",
+        "debt_payment",
+        "goal_contribution",
+    ).order_by("-competence_date", "-created_at")
+    paginator = Paginator(movements, 50)
+    page_number = request.GET.get("page")
+    page_obj = paginator.get_page(page_number)
+    return render(request, "dashboard/movements.html", {"movements": page_obj.object_list, "page_obj": page_obj})
+
+
+@login_required
+def movement_create(request):
+    form = FinancialMovementForm(request.POST or None, user=request.user)
+    form.instance.user = request.user
+    if request.method == "POST" and form.is_valid():
+        with transaction.atomic():
+            movement = form.save()
+            FinancialMovementAudit.objects.create(
+                user=request.user,
+                movement=movement,
+                action=FinancialMovementAudit.Action.CREATED,
+                after=movement_snapshot(movement),
+            )
+        messages.success(request, "Movimentação registrada.")
+        return redirect("movement_list")
+    return render(request, "dashboard/movement_form.html", {"form": form})
+
+
+@login_required
+def conversation_entry(request):
+    if request.method == "POST" and request.POST.get("step") == "confirm":
+        original_text = " ".join(request.POST.get("original_text", "").split())
+        entry_kind = request.POST.get("entry_kind", "movement")
+        if entry_kind == "card_purchase":
+            form = CardPurchaseForm(request.POST, user=request.user)
+            form.instance.user = request.user
+        else:
+            form = FinancialMovementForm(request.POST, user=request.user)
+            form.instance.user = request.user
+            form.instance.source = FinancialMovement.Source.CONVERSATION
+            form.instance.original_description = original_text[:240]
+            form.instance.normalized_description = _normalize_import_description(original_text)[:240]
+        if not original_text:
+            form.add_error(None, "A frase original não foi preservada. Recomece o lançamento por texto.")
+        if entry_kind != "card_purchase" and form.is_valid():
+            movement_type = form.cleaned_data.get("movement_type")
+            if (entry_kind == "transfer") != (movement_type == FinancialMovement.MovementType.TRANSFER):
+                form.add_error(None, "O tipo desta movimentação não corresponde à transferência interpretada. Recomece o lançamento.")
+            if movement_type in {FinancialMovement.MovementType.INCOME, FinancialMovement.MovementType.EXPENSE} and not form.cleaned_data.get("account"):
+                form.add_error("account", "Selecione a conta usada para que o saldo seja atualizado corretamente.")
+            if movement_type in {FinancialMovement.MovementType.INCOME, FinancialMovement.MovementType.EXPENSE} and not form.cleaned_data.get("category"):
+                form.add_error("category", "Selecione a categoria para classificar este lançamento.")
+        if form.is_valid() and not form.errors:
+            if entry_kind == "card_purchase":
+                purchase = form.save(commit=False)
+                purchase.user = request.user
+                with transaction.atomic():
+                    purchase.save()
+                    _create_purchase_installments(purchase, request.user)
+                    CardPurchaseAudit.objects.create(
+                        user=request.user, purchase=purchase,
+                        action=CardPurchaseAudit.Action.CREATED,
+                        after=card_purchase_snapshot(purchase),
+                    )
+                messages.success(request, "Compra no cartão registrada; parcelas e previsões foram criadas sem lançar uma despesa bancária duplicada.")
+                return redirect("card_transaction_list")
+            with transaction.atomic():
+                movement = form.save()
+                FinancialMovementAudit.objects.create(
+                    user=request.user,
+                    movement=movement,
+                    action=FinancialMovementAudit.Action.CREATED,
+                    after=movement_snapshot(movement),
+                )
+            messages.success(request, "Transferência própria registrada." if movement.movement_type == FinancialMovement.MovementType.TRANSFER else "Lançamento por IA confirmado e registrado no histórico.")
+            return redirect("movement_list")
+        return render(request, "dashboard/conversation_entry.html", {
+            "preview": True,
+            "original_text": original_text,
+            "form": form,
+            "entry_kind": entry_kind,
+        })
+
+    text_form = ConversationEntryTextForm(request.POST or None)
+    if request.method == "POST" and text_form.is_valid():
+        original_text = text_form.cleaned_data["text"]
+        try:
+            parsed = _parse_conversation_entry(original_text, request.user)
+        except ValueError as exc:
+            text_form.add_error("text", str(exc))
+        else:
+            entry_kind = parsed["kind"]
+            matched_category = parsed["category"]
+            matched_account = parsed["account"]
+            hints = []
+            if entry_kind == "movement" and matched_account is None:
+                hints.append("Selecione a conta usada; sem ela o saldo não será atualizado.")
+            if entry_kind == "movement" and matched_category is None:
+                hints.append("Selecione uma categoria para classificar o lançamento.")
+            if entry_kind == "transfer":
+                if matched_account is None:
+                    hints.append("Selecione a conta de origem da transferência.")
+                if parsed["destination_account"] is None:
+                    hints.append("Selecione a conta de destino da transferência.")
+            if entry_kind == "card_purchase":
+                if parsed["card"] is None:
+                    hints.append("Selecione o cartão de crédito usado na compra.")
+                if matched_category is None:
+                    hints.append("Selecione uma categoria de despesa para a compra.")
+            if parsed["date_was_inferred"]:
+                hints.append("A frase não indicou data; preenchi hoje. Confira ou ajuste antes de salvar.")
+            form = CardPurchaseForm(user=request.user, initial=parsed["initial"]) if entry_kind == "card_purchase" else FinancialMovementForm(user=request.user, initial=parsed["initial"])
+            return render(request, "dashboard/conversation_entry.html", {
+                "preview": True,
+                "original_text": original_text,
+                "form": form,
+                "hints": hints,
+                "entry_kind": entry_kind,
+            })
+    return render(request, "dashboard/conversation_entry.html", {"text_form": text_form})
+
+
+@login_required
+def movement_edit(request, movement_id):
+    movement = get_object_or_404(
+        FinancialMovement.objects.filter(user=request.user).exclude(status=FinancialMovement.Status.CANCELLED),
+        pk=movement_id,
+    )
+    try:
+        movement.goal_contribution
+    except GoalContribution.DoesNotExist:
+        pass
+    else:
+        messages.error(request, "Esta transferência pertence a um aporte de objetivo. Edite ou cancele o aporte na página Objetivos.")
+        return redirect("goal_list")
+    try:
+        movement.debt_payment
+    except DebtPayment.DoesNotExist:
+        pass
+    else:
+        messages.error(request, "Esta despesa pertence a um pagamento de dívida. Edite ou cancele o pagamento na página Dívidas.")
+        return redirect("debt_list")
+    before = movement_snapshot(movement)
+    form = FinancialMovementForm(request.POST or None, user=request.user, instance=movement)
+    form.instance.user = request.user
+    if request.method == "POST" and form.is_valid():
+        if not form.has_changed():
+            messages.info(request, "Nenhuma alteração foi feita.")
+            return redirect("movement_list")
+        with transaction.atomic():
+            movement = form.save()
+            FinancialMovementAudit.objects.create(
+                user=request.user,
+                movement=movement,
+                action=FinancialMovementAudit.Action.UPDATED,
+                before=before,
+                after=movement_snapshot(movement),
+            )
+        messages.success(request, "Movimentação atualizada; a alteração ficou registrada no histórico.")
+        return redirect("movement_list")
+    return render(request, "dashboard/movement_form.html", {"form": form, "movement": movement})
+
+
+@login_required
+@require_POST
+def movement_cancel(request, movement_id):
+    with transaction.atomic():
+        movement = get_object_or_404(
+            FinancialMovement.objects.select_for_update().filter(user=request.user).exclude(
+                status=FinancialMovement.Status.CANCELLED
+            ),
+            pk=movement_id,
+        )
+        try:
+            movement.goal_contribution
+        except GoalContribution.DoesNotExist:
+            pass
+        else:
+            messages.error(request, "Esta transferência pertence a um aporte de objetivo. Edite ou cancele o aporte na página Objetivos.")
+            return redirect("goal_list")
+        try:
+            movement.debt_payment
+        except DebtPayment.DoesNotExist:
+            pass
+        else:
+            messages.error(request, "Esta despesa pertence a um pagamento de dívida. Edite ou cancele o pagamento na página Dívidas.")
+            return redirect("debt_list")
+        before = movement_snapshot(movement)
+        movement.status = FinancialMovement.Status.CANCELLED
+        movement.save(update_fields=["status", "updated_at"])
+        FinancialMovementAudit.objects.create(
+            user=request.user,
+            movement=movement,
+            action=FinancialMovementAudit.Action.CANCELLED,
+            before=before,
+            after=movement_snapshot(movement),
+        )
+    messages.success(request, "Movimentação cancelada; o registro foi mantido no histórico.")
+    return redirect("movement_list")
+
+
+@login_required
+def movement_history(request, movement_id):
+    movement = get_object_or_404(FinancialMovement, user=request.user, pk=movement_id)
+    entries = movement.audit_entries.filter(user=request.user)
+    return render(request, "dashboard/movement_history.html", {"movement": movement, "entries": entries})

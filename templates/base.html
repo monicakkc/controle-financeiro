@@ -1,0 +1,73 @@
+{% load static %}
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>{% block title %}Organização Financeira{% endblock %}</title>
+  <link rel="stylesheet" href="{% static 'css/app.css' %}">
+  <link rel="stylesheet" href="{% static 'css/forms.css' %}">
+  <link rel="stylesheet" href="{% static 'css/history.css' %}">
+</head>
+<body>
+  {% if messages %}<div class="flash-list" aria-live="polite">{% for message in messages %}<div class="flash-message">{{ message }}</div>{% endfor %}</div>{% endif %}
+  {% block body %}{% endblock %}
+  <script>
+    (() => {
+      const shell = document.querySelector(".app-shell");
+      const sidebar = shell?.querySelector(".sidebar");
+      const topbar = shell?.querySelector(".topbar");
+      if (!shell || !sidebar || !topbar) return;
+
+      sidebar.id = "main-navigation";
+      let toggle = topbar.querySelector(".mobile-menu");
+      if (!toggle) {
+        toggle = document.createElement("button");
+        toggle.className = "mobile-menu";
+        toggle.type = "button";
+        toggle.textContent = "☰";
+        topbar.insertBefore(toggle, topbar.firstChild);
+      }
+      toggle.setAttribute("aria-label", "Abrir menu");
+      toggle.setAttribute("aria-controls", sidebar.id);
+      toggle.setAttribute("aria-expanded", "false");
+
+      const backdrop = document.createElement("button");
+      backdrop.className = "mobile-nav-backdrop";
+      backdrop.type = "button";
+      backdrop.setAttribute("aria-label", "Fechar menu");
+      shell.append(backdrop);
+
+      const setOpen = (open) => {
+        shell.classList.toggle("nav-open", open);
+        toggle.setAttribute("aria-expanded", String(open));
+        toggle.setAttribute("aria-label", open ? "Fechar menu" : "Abrir menu");
+      };
+      toggle.addEventListener("click", () => setOpen(!shell.classList.contains("nav-open")));
+      backdrop.addEventListener("click", () => setOpen(false));
+      sidebar.querySelectorAll("a").forEach((link) => link.addEventListener("click", () => setOpen(false)));
+      document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") setOpen(false);
+      });
+    })();
+
+    // Reutiliza os cabeçalhos como rótulos quando as tabelas viram cartões no celular.
+    document.querySelectorAll("table").forEach((table) => {
+      const headerRow = table.querySelector("thead tr:last-child");
+      const headers = headerRow
+        ? Array.from(headerRow.querySelectorAll("th")).map((cell) => cell.textContent.trim())
+        : [];
+      if (!headers.length) return;
+
+      table.querySelectorAll("tbody tr").forEach((row) => {
+        const cells = Array.from(row.querySelectorAll(":scope > td"));
+        cells.forEach((cell, index) => {
+          if (cell.colSpan === 1 && headers[index]) cell.dataset.label = headers[index];
+        });
+      });
+      table.classList.add("responsive-cards");
+    });
+  </script>
+</body>
+</html>

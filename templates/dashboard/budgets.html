@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}Orçamento · Organização Financeira{% endblock %}
+{% block body %}
+<div class="app-shell">
+  {% include "partials/sidebar.html" %}
+  <main class="main-content">
+    <header class="topbar"><span class="eyebrow">SEU ESPAÇO FINANCEIRO</span><div class="user-chip"><span class="avatar">{{ request.user.username|first|upper }}</span><span>{{ request.user.username }}</span></div></header>
+    <section class="welcome-row"><div><p class="eyebrow accent">PLANEJAR E ACOMPANHAR</p><h1>Orçamento mensal</h1><p class="welcome-copy">Compare o valor planejado por categoria com o realizado no mês.</p></div><div class="budget-actions"><a class="primary-link" href="{% url 'budget_create' %}?mes={{ period_month }}&ano={{ period_year }}">＋ Novo plano</a>{% if period_open %}<form method="post" action="{% url 'budget_copy_previous' %}">{% csrf_token %}<input type="hidden" name="mes" value="{{ period_month }}"><input type="hidden" name="ano" value="{{ period_year }}"><button class="secondary-link" type="submit">Copiar mês anterior</button></form>{% endif %}<a class="secondary-link" href="{% url 'budget_recurrence_list' %}">Recorrências</a></div></section>
+    <form class="period-filter" method="get" aria-label="Selecionar período do orçamento">
+      <label for="budget-month">Mês</label><select id="budget-month" name="mes">{% for number, label in months %}<option value="{{ number }}"{% if number == period_month %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+      <label for="budget-year">Ano</label><select id="budget-year" name="ano">{% for year in years %}<option value="{{ year }}"{% if year == period_year %} selected{% endif %}>{{ year }}</option>{% endfor %}</select>
+      <button class="secondary-link" type="submit">Ver período</button>
+    </form>
+
+    <section class="summary-grid budget-summary" aria-label="Resumo do orçamento">
+      <article class="summary-card"><div class="card-heading"><span>Receitas planejadas</span><span class="card-symbol green">↗</span></div><strong>R$ {{ planned_income|floatformat:2 }}</strong><span class="card-foot">Nas categorias com plano</span></article>
+      <article class="summary-card"><div class="card-heading"><span>Receitas realizadas</span><span class="card-symbol green">✓</span></div><strong>R$ {{ actual_income|floatformat:2 }}</strong><span class="card-foot">Por competência</span></article>
+      <article class="summary-card"><div class="card-heading"><span>Despesas planejadas</span><span class="card-symbol burgundy">↘</span></div><strong>R$ {{ planned_expenses|floatformat:2 }}</strong><span class="card-foot">Nas categorias com plano</span></article>
+      <article class="summary-card"><div class="card-heading"><span>Despesas realizadas</span><span class="card-symbol burgundy">✓</span></div><strong>R$ {{ actual_expenses|floatformat:2 }}</strong><span class="card-foot">Estornos deduzidos</span></article>
+    </section>
+
+    <section class="panel table-panel budget-table-panel">
+      {% if rows %}
+      <div class="table-scroll"><table><thead><tr><th>Categoria</th><th>Tipo</th><th>Regra</th><th class="numeric">Planejado</th><th class="numeric">Realizado</th><th class="numeric">Diferença</th>{% if period_open %}<th>Ações</th>{% endif %}</tr></thead><tbody>
+      {% for row in rows %}<tr><td class="table-primary">{{ row.budget.category.name }}</td><td>{{ row.budget.category.get_kind_display }}</td><td>{% if row.source == 'recurring' %}<span class="status-pill">Recorrente</span>{% else %}<span class="status-pill">Pontual</span>{% endif %}</td><td class="numeric">R$ {{ row.budget.amount|floatformat:2 }}</td><td class="numeric">R$ {{ row.actual|floatformat:2 }}</td><td class="numeric">R$ {{ row.difference|floatformat:2 }}</td>{% if period_open %}<td>{% if row.source == 'monthly' %}<div class="row-actions"><a href="{% url 'budget_edit' row.budget.pk %}">Editar</a><form method="post" action="{% url 'budget_delete' row.budget.pk %}?mes={{ period_month }}&ano={{ period_year }}">{% csrf_token %}<button type="submit">Excluir</button></form></div>{% else %}<a class="row-action-link" href="{% url 'budget_recurrence_list' %}">Gerenciar</a>{% endif %}</td>{% endif %}</tr>{% endfor %}
+      </tbody></table></div>
+      {% else %}<div class="empty-state"><span class="empty-state-icon">▤</span><strong>Nenhum plano para {{ period_label }}</strong><p>Cadastre um valor planejado por categoria. O realizado considera lançamentos confirmados ou conciliados e compras de cartão marcadas como realizadas.</p><a class="primary-link" href="{% url 'budget_create' %}?mes={{ period_month }}&ano={{ period_year }}">Criar primeiro plano</a></div>{% endif %}
+    </section>
+    <p class="budget-footnote">Diferença de receita = realizado menos planejado. Diferença de despesa = planejado menos realizado. Meses encerrados ficam somente para consulta. Um plano pontual substitui a recorrência apenas naquele mês; encerramentos preservam os períodos anteriores.</p>
+  </main>
+</div>
+{% endblock %}

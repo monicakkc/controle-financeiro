@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Objetivos · Organização Financeira{% endblock %}
+{% block body %}
+<div class="app-shell">
+  {% include "partials/sidebar.html" %}
+  <main class="main-content">
+    <header class="topbar"><span class="eyebrow">SEU ESPAÇO FINANCEIRO</span><div class="user-chip"><span class="avatar">{{ request.user.username|first|upper }}</span><span>{{ request.user.username }}</span></div></header>
+    <section class="welcome-row"><div><p class="eyebrow accent">GUARDAR · ACOMPANHAR</p><h1>Objetivos</h1><p class="welcome-copy">Acompanhe quanto já está reservado e programe novos aportes para suas caixinhas.</p></div><a class="primary-link" href="{% url 'goal_create' %}">＋ Novo objetivo</a></section>
+    {% if not has_accounts %}<div class="data-warning"><strong>Cadastre duas contas para começar</strong><span>Uma conta de origem e outra para representar a caixinha de reserva. A transferência entre elas mantém o saldo consolidado correto.</span><a href="{% url 'account_create' %}">Cadastrar conta</a></div>{% endif %}
+    {% for goal in goals %}
+    <section class="panel table-panel" style="margin-bottom:18px">
+      <div class="panel-heading" style="padding:18px 20px 10px"><div><h2>{{ goal.name }}{% if not goal.is_active %} <span class="status-pill">Arquivado</span>{% endif %}</h2><p>Caixinha: {{ goal.reserve_account.name }}{% if goal.target_date %} · Prazo: {{ goal.target_date|date:"d/m/Y" }}{% endif %}</p></div><div class="row-actions"><a href="{% url 'goal_edit' goal.id %}">Editar</a>{% if goal.is_active %}<a href="{% url 'goal_contribution_create' goal.id %}">＋ Aporte</a>{% endif %}<form method="post" action="{% url 'goal_toggle' goal.id %}">{% csrf_token %}<button type="submit">{% if goal.is_active %}Arquivar{% else %}Reativar{% endif %}</button></form></div></div>
+      <div style="padding:0 20px 16px"><div style="display:flex;justify-content:space-between;gap:12px;color:#777077;font-size:11px"><span>Reservado: <strong>R$ {{ goal.confirmed_total|floatformat:2 }}</strong> de R$ {{ goal.target_amount|floatformat:2 }}</span><span>{{ goal.progress_percent }}%</span></div><div style="height:8px;margin-top:8px;border-radius:99px;background:#f0ece9;overflow:hidden"><div style="height:100%;width:{{ goal.progress_percent }}%;background:#8b4657;border-radius:99px"></div></div><p class="budget-footnote">Faltam R$ {{ goal.remaining_amount|floatformat:2 }}{% if goal.planned_deposits %} · Aportes planejados: R$ {{ goal.planned_deposits|floatformat:2 }}{% endif %}{% if goal.planned_withdrawals %} · Retiradas planejadas: R$ {{ goal.planned_withdrawals|floatformat:2 }}{% endif %}. O saldo inicial informado não cria transferência retroativa.</p></div>
+      {% if goal.contribution_rows %}<div class="table-scroll"><table><thead><tr><th>Data</th><th>Movimento</th><th>Outra conta</th><th>Situação</th><th class="numeric">Valor</th><th>Observação</th><th>Ações</th></tr></thead><tbody>
+      {% for contribution in goal.contribution_rows %}<tr><td>{{ contribution.date|date:"d/m/Y" }}</td><td>{{ contribution.get_direction_display }}</td><td>{{ contribution.source_account.name }}</td><td><span class="status-pill status-{{ contribution.status }}">{{ contribution.get_status_display }}</span></td><td class="numeric">R$ {{ contribution.amount|floatformat:2 }}</td><td>{{ contribution.note|default:"—" }}</td><td><div class="row-actions"><a href="{% url 'goal_contribution_history' contribution.id %}">Histórico</a>{% if contribution.status != 'cancelled' %}<a href="{% url 'goal_contribution_edit' contribution.id %}">Editar</a><form method="post" action="{% url 'goal_contribution_cancel' contribution.id %}">{% csrf_token %}<button type="submit">Cancelar</button></form>{% endif %}</div></td></tr>{% endfor %}
+      </tbody></table></div>{% endif %}
+    </section>
+    {% empty %}<section class="panel table-panel"><div class="empty-state"><span class="empty-state-icon">◎</span><strong>Nenhum objetivo cadastrado</strong><p>Crie uma meta e escolha a conta que representa sua caixinha de reserva.</p><a class="primary-link" href="{% url 'goal_create' %}">Criar primeiro objetivo</a></div></section>{% endfor %}
+    <p class="budget-footnote">Aportes e retiradas realizados registram transferências entre contas e não contam como receitas ou despesas. Movimentos futuros aparecem na projeção de caixa. Use a tela de objetivos para movimentar a caixinha e manter o progresso conciliado.</p>
+  </main>
+</div>
+{% endblock %}

@@ -1,0 +1,31 @@
+.env
+.env.*
+!.env.example
+
+__pycache__/
+*.py[cod]
+staticfiles/
+.venv/
+venv/
+
+# artefatos de ambiente (não versionar)
+finapp-local-ca.crt
+*.age
+*.sql.gz
+hgfs-ping.txt
+*.log
+
+# backups locais e temporários
+/backups/
+/tmp/
+*.bak
+
+# artefatos de sincronização do Google Drive (conflitos de edição)
+*# Edit conflict*
+*# Name clash*
+*conflicted copy*
+
+# sistema operacional
+Thumbs.db
+desktop.ini
+.DS_Store

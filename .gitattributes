@@ -1,0 +1,14 @@
+# Normaliza fim de linha: scripts e arquivos de configuração rodam no Linux (VM)
+*.sh        text eol=lf
+*.py        text eol=lf
+Dockerfile  text eol=lf
+Caddyfile   text eol=lf
+compose.yaml text eol=lf
+*.md        text eol=lf
+.env.example text eol=lf
+
+# Binários
+*.png binary
+*.jpg binary
+*.ico binary
+*.age binary

@@ -1,0 +1,472 @@
+from datetime import date, timedelta
+from decimal import Decimal
+
+from django.db.models import Sum
+from django.utils import timezone
+
+from .models import CardInvoicePayment, CardTransaction, FinancialAccount, FinancialMovement, MonthlyBudget, MonthlyBudgetRecurrence, PrepaidCardEntry
+from .card_services import card_statement_snapshot
+
+
+ZERO = Decimal("0.00")
+POSTED_STATUSES = (FinancialMovement.Status.CONFIRMED, FinancialMovement.Status.RECONCILED)
+
+
+def _total(queryset):
+    return queryset.aggregate(total=Sum("amount"))["total"] or ZERO
+
+
+def _balances_as_of(user, accounts, as_of):
+    balances = {
+        account.pk: (account.opening_balance if account.opening_date <= as_of else ZERO)
+        for account in accounts
+    }
+    accounts_by_id = {account.pk: account for account in accounts}
+    movements = FinancialMovement.objects.filter(
+        user=user,
+        status__in=POSTED_STATUSES,
+        settlement_date__isnull=False,
+        settlement_date__lte=as_of,
+    ).select_related("account", "destination_account")
+    for movement in movements.iterator():
+        if movement.movement_type == FinancialMovement.MovementType.ADJUSTMENT:
+            continue
+        account = accounts_by_id.get(movement.account_id)
+        if account and movement.settlement_date > account.opening_date:
+            if movement.movement_type in (FinancialMovement.MovementType.INCOME, FinancialMovement.MovementType.REFUND):
+                balances[account.pk] += movement.amount
+            elif movement.movement_type in (FinancialMovement.MovementType.EXPENSE, FinancialMovement.MovementType.TRANSFER):
+                balances[account.pk] -= movement.amount
+        destination = accounts_by_id.get(movement.destination_account_id)
+        if (
+            movement.movement_type == FinancialMovement.MovementType.TRANSFER
+            and destination
+            and movement.settlement_date > destination.opening_date
+        ):
+            balances[destination.pk] += movement.amount
+
+    payments = CardInvoicePayment.objects.filter(
+        user=user, is_cancelled=False, paid_date__lte=as_of
+    ).select_related("account")
+    for payment in payments.iterator():
+        account = accounts_by_id.get(payment.account_id)
+        if account and payment.paid_date > account.opening_date:
+            balances[account.pk] -= payment.amount
+    prepaid_loads = PrepaidCardEntry.objects.filter(
+        user=user,
+        entry_type=PrepaidCardEntry.EntryType.LOAD,
+        status=PrepaidCardEntry.Status.CONFIRMED,
+        event_date__lte=as_of,
+        account_id__in=list(accounts_by_id),
+    ).select_related("account")
+    for load in prepaid_loads.iterator():
+        if load.account_id in balances and load.event_date > load.account.opening_date:
+            balances[load.account_id] -= load.amount
+    return balances
+
+
+def _cash_flow_projection(user, accounts, selected_year, selected_month, as_of):
+    period_end = date(selected_year + (selected_month == 12), 1 if selected_month == 12 else selected_month + 1, 1)
+    end_date = period_end - timedelta(days=1)
+    is_projection = period_end > as_of
+    reference_date = as_of if is_projection else end_date
+    balances = _balances_as_of(user, accounts, reference_date)
+    accounts_by_id = {account.pk: account for account in accounts}
+    events = []
+
+    if is_projection:
+        for movement in FinancialMovement.objects.filter(user=user).exclude(
+            status=FinancialMovement.Status.CANCELLED
+        ).select_related("account", "destination_account"):
+            if movement.status in POSTED_STATUSES and movement.settlement_date:
+                event_date = movement.settlement_date
+                if event_date <= reference_date:
+                    continue
+                label = "Liquidação prevista"
+            else:
+                event_date = movement.due_date or movement.settlement_date or movement.competence_date
+                label = "Previsão" if movement.status == FinancialMovement.Status.PLANNED else "Pendente"
+                if movement.status in POSTED_STATUSES and not movement.settlement_date:
+                    label = "Confirmada · sem data de liquidação"
+                if event_date <= reference_date:
+                    event_date = reference_date + timedelta(days=1)
+
+            if event_date > end_date or movement.movement_type == FinancialMovement.MovementType.ADJUSTMENT:
+                continue
+            account = accounts_by_id.get(movement.account_id)
+            destination = accounts_by_id.get(movement.destination_account_id)
+            movement_type = movement.movement_type
+            if account and movement_type in (FinancialMovement.MovementType.INCOME, FinancialMovement.MovementType.REFUND):
+                events.append({"date": event_date, "account": account, "description": movement.description, "label": label, "change": movement.amount})
+            elif account and movement_type == FinancialMovement.MovementType.EXPENSE:
+                events.append({"date": event_date, "account": account, "description": movement.description, "label": label, "change": -movement.amount})
+            elif movement_type == FinancialMovement.MovementType.TRANSFER:
+                if account:
+                    events.append({"date": event_date, "account": account, "description": f"Transferência · {movement.description}", "label": label, "change": -movement.amount})
+                if destination:
+                    events.append({"date": event_date, "account": destination, "description": f"Transferência · {movement.description}", "label": label, "change": movement.amount})
+
+        for load in PrepaidCardEntry.objects.filter(
+            user=user,
+            entry_type=PrepaidCardEntry.EntryType.LOAD,
+        ).exclude(status=PrepaidCardEntry.Status.CANCELLED).select_related("card", "account"):
+            event_date = load.event_date
+            if load.status == PrepaidCardEntry.Status.CONFIRMED and event_date <= reference_date:
+                continue
+            if event_date <= reference_date:
+                event_date = reference_date + timedelta(days=1)
+            account = accounts_by_id.get(load.account_id)
+            if account and event_date <= end_date:
+                events.append({
+                    "date": event_date,
+                    "account": account,
+                    "description": f"Recarga · {load.card.name}: {load.description}",
+                    "label": "Recarga de cartão pré-pago" if load.status == PrepaidCardEntry.Status.CONFIRMED else "Recarga prevista",
+                    "change": -load.amount,
+                })
+
+        month_cursor = date(reference_date.year, reference_date.month, 1)
+        while month_cursor < period_end:
+            for statement in card_statement_snapshot(user, month_cursor.year, month_cursor.month, reference_date):
+                if statement.get("is_voided"):
+                    continue
+                payment = statement.get("payment")
+                if payment and not payment.is_cancelled:
+                    if payment.paid_date <= reference_date:
+                        continue
+                    event_date = payment.paid_date
+                    account = accounts_by_id.get(payment.account_id)
+                    amount = payment.amount
+                    label = "Pagamento de fatura agendado"
+                else:
+                    account = accounts_by_id.get(statement["card"].paying_account_id)
+                    amount = statement["balance_due"] if statement["is_closed"] else statement["projected_total"]
+                    event_date = statement["due_date"]
+                    label = "Fatura projetada" if not statement["is_closed"] else "Fatura fechada · não paga"
+                    if event_date <= reference_date:
+                        event_date = reference_date + timedelta(days=1)
+                if account and amount > ZERO and event_date <= end_date:
+                    events.append({
+                        "date": event_date,
+                        "account": account,
+                        "description": f"Fatura · {statement['card'].name}",
+                        "label": label,
+                        "change": -amount,
+                    })
+            next_year = month_cursor.year + (month_cursor.month == 12)
+            next_month = 1 if month_cursor.month == 12 else month_cursor.month + 1
+            month_cursor = date(next_year, next_month, 1)
+
+    events.sort(key=lambda event: (event["date"], event["account"].name.casefold(), event["description"].casefold()))
+    for event in events:
+        balances[event["account"].pk] += event["change"]
+        event["display_change"] = abs(event["change"])
+    rows = [{"account": account, "balance": balances[account.pk]} for account in accounts]
+    return {
+        "rows": rows,
+        "total": sum((row["balance"] for row in rows), ZERO),
+        "events": events,
+        "is_projection": is_projection,
+        "through_date": end_date,
+    }
+
+
+def dashboard_snapshot(user, year, month, as_of=None):
+    as_of = as_of or timezone.localdate()
+    period_start = date(year, month, 1)
+    period_end = date(year + (month == 12), 1 if month == 12 else month + 1, 1)
+
+    posted = FinancialMovement.objects.filter(user=user, status__in=POSTED_STATUSES)
+    monthly = posted.filter(competence_date__gte=period_start, competence_date__lt=period_end)
+
+    income = _total(monthly.filter(movement_type=FinancialMovement.MovementType.INCOME))
+    gross_expenses = _total(monthly.filter(movement_type=FinancialMovement.MovementType.EXPENSE))
+    gross_expenses += _total(CardTransaction.objects.filter(
+        user=user,
+        status=CardTransaction.Status.CONFIRMED,
+        purchase_date__gte=period_start,
+        purchase_date__lt=period_end,
+    ))
+    gross_expenses += _total(PrepaidCardEntry.objects.filter(
+        user=user,
+        entry_type=PrepaidCardEntry.EntryType.PURCHASE,
+        status=PrepaidCardEntry.Status.CONFIRMED,
+        event_date__gte=period_start,
+        event_date__lt=period_end,
+    ))
+    refunds = _total(monthly.filter(movement_type=FinancialMovement.MovementType.REFUND))
+    net_expenses = gross_expenses - refunds
+
+    accounts = list(FinancialAccount.objects.filter(user=user, is_active=True).order_by("name"))
+    balances = _balances_as_of(user, accounts, as_of)
+
+    account_rows = [
+        {"account": account, "balance": balances[account.pk]}
+        for account in accounts
+    ]
+    consolidated_balance = sum((row["balance"] for row in account_rows), ZERO)
+    projection = _cash_flow_projection(user, accounts, year, month, as_of)
+    current_balances = {row["account"].pk: row["balance"] for row in account_rows}
+    for row in projection["rows"]:
+        row["current_balance"] = current_balances[row["account"].pk]
+
+    missing_settlement_movements = posted.filter(
+        settlement_date__isnull=True,
+    ).exclude(movement_type=FinancialMovement.MovementType.ADJUSTMENT)
+    missing_settlement_count = missing_settlement_movements.count()
+    missing_settlement_rows = list(
+        missing_settlement_movements.select_related("account").order_by("-competence_date", "-created_at")[:5]
+    )
+    adjustment_movements = posted.filter(
+        movement_type=FinancialMovement.MovementType.ADJUSTMENT,
+    )
+    adjustment_count = adjustment_movements.count()
+    adjustment_rows = list(adjustment_movements.select_related("account").order_by("-competence_date", "-created_at")[:5])
+
+    month_labels = [
+        "janeiro", "fevereiro", "março", "abril", "maio", "junho",
+        "julho", "agosto", "setembro", "outubro", "novembro", "dezembro",
+    ]
+    return {
+        "period_year": year,
+        "period_month": month,
+        "period_label": f"{month_labels[month - 1]} de {year}",
+        "months": [(number, label.title()) for number, label in enumerate(month_labels, start=1)],
+        "years": range(as_of.year - 5, as_of.year + 2),
+        "income": income,
+        "expenses": net_expenses,
+        "refunds": refunds,
+        "result": income - net_expenses,
+        "account_rows": account_rows,
+        "account_count": len(accounts),
+        "consolidated_balance": consolidated_balance,
+        "projection_rows": projection["rows"],
+        "negative_projection_rows": [row for row in projection["rows"] if row["balance"] < ZERO],
+        "projected_consolidated_balance": projection["total"],
+        "projection_events": projection["events"],
+        "is_projection": projection["is_projection"],
+        "projection_through_date": projection["through_date"],
+        "missing_settlement_count": missing_settlement_count,
+        "missing_settlement_rows": missing_settlement_rows,
+        "adjustment_count": adjustment_count,
+        "adjustment_rows": adjustment_rows,
+        "as_of": as_of,
+    }
+
+
+def monthly_budget_snapshot(user, year, month, as_of=None):
+    as_of = as_of or timezone.localdate()
+    budgets = list(
+        MonthlyBudget.objects.filter(user=user, year=year, month=month)
+        .select_related("category")
+        .order_by("category__kind", "category__name")
+    )
+    start = date(year, month, 1)
+    end = date(year + (month == 12), 1 if month == 12 else month + 1, 1)
+    actuals = {}
+    actual_movements = FinancialMovement.objects.filter(
+        user=user,
+        status__in=POSTED_STATUSES,
+        competence_date__gte=start,
+        competence_date__lt=end,
+    ).values("category_id", "movement_type").annotate(total=Sum("amount"))
+    for item in actual_movements:
+        if item["category_id"]:
+            actuals[(item["category_id"], item["movement_type"])] = item["total"] or ZERO
+    actual_card_expenses = CardTransaction.objects.filter(
+        user=user,
+        status=CardTransaction.Status.CONFIRMED,
+        purchase_date__gte=start,
+        purchase_date__lt=end,
+    ).values("category_id").annotate(total=Sum("amount"))
+    for item in actual_card_expenses:
+        if item["category_id"]:
+            key = (item["category_id"], FinancialMovement.MovementType.EXPENSE)
+            actuals[key] = actuals.get(key, ZERO) + (item["total"] or ZERO)
+    prepaid_expenses = PrepaidCardEntry.objects.filter(
+        user=user,
+        entry_type=PrepaidCardEntry.EntryType.PURCHASE,
+        status=PrepaidCardEntry.Status.CONFIRMED,
+        event_date__gte=start,
+        event_date__lt=end,
+    ).values("category_id").annotate(total=Sum("amount"))
+    for item in prepaid_expenses:
+        if item["category_id"]:
+            key = (item["category_id"], FinancialMovement.MovementType.EXPENSE)
+            actuals[key] = actuals.get(key, ZERO) + (item["total"] or ZERO)
+
+    rows = []
+    planned_income = actual_income = planned_expenses = actual_expenses = ZERO
+    explicit_category_ids = {budget.category_id for budget in budgets}
+    active_recurring = []
+    for recurrence in MonthlyBudgetRecurrence.objects.filter(user=user).select_related("category"):
+        recurrence_start = (recurrence.start_year, recurrence.start_month)
+        recurrence_end = (recurrence.end_year, recurrence.end_month) if recurrence.end_year and recurrence.end_month else None
+        if recurrence_start <= (year, month) and (recurrence_end is None or (year, month) <= recurrence_end):
+            if recurrence.category_id not in explicit_category_ids:
+                active_recurring.append(recurrence)
+
+    all_lines = [(budget, "monthly") for budget in budgets]
+    all_lines.extend((recurrence, "recurring") for recurrence in active_recurring)
+    all_lines.sort(key=lambda item: (item[0].category.kind, item[0].category.name.casefold()))
+
+    for budget, source in all_lines:
+        category = budget.category
+        if category.kind == "income":
+            actual = actuals.get((category.pk, FinancialMovement.MovementType.INCOME), ZERO)
+            difference = actual - budget.amount
+            planned_income += budget.amount
+            actual_income += actual
+        else:
+            gross_expense = actuals.get((category.pk, FinancialMovement.MovementType.EXPENSE), ZERO)
+            refunds = actuals.get((category.pk, FinancialMovement.MovementType.REFUND), ZERO)
+            actual = gross_expense - refunds
+            difference = budget.amount - actual
+            planned_expenses += budget.amount
+            actual_expenses += actual
+        rows.append({"budget": budget, "source": source, "actual": actual, "difference": difference})
+
+    return {
+        "rows": rows,
+        "period_year": year,
+        "period_month": month,
+        "period_label": f"{month:02d}/{year}",
+        "years": range(2000, max(as_of.year + 2, year + 1)),
+        "months": [
+            (1, "Janeiro"), (2, "Fevereiro"), (3, "Março"), (4, "Abril"),
+            (5, "Maio"), (6, "Junho"), (7, "Julho"), (8, "Agosto"),
+            (9, "Setembro"), (10, "Outubro"), (11, "Novembro"), (12, "Dezembro"),
+        ],
+        "planned_income": planned_income,
+        "actual_income": actual_income,
+        "income_difference": actual_income - planned_income,
+        "planned_expenses": planned_expenses,
+        "actual_expenses": actual_expenses,
+        "expense_difference": planned_expenses - actual_expenses,
+        "period_open": (year, month) >= (as_of.year, as_of.month),
+        "as_of": as_of,
+    }
+
+
+def financial_report_snapshot(user, year, month):
+    start = date(year, month, 1)
+    end = date(year + (month == 12), 1 if month == 12 else month + 1, 1)
+    expenses = {}
+    incomes = {}
+
+    movement_totals = FinancialMovement.objects.filter(
+        user=user,
+        status__in=POSTED_STATUSES,
+        competence_date__gte=start,
+        competence_date__lt=end,
+        movement_type__in=(
+            FinancialMovement.MovementType.INCOME,
+            FinancialMovement.MovementType.EXPENSE,
+            FinancialMovement.MovementType.REFUND,
+        ),
+    ).values("category_id", "category__name", "movement_type").annotate(total=Sum("amount"))
+    for item in movement_totals:
+        category_id = item["category_id"]
+        category = {
+            "id": category_id,
+            "name": item["category__name"] or "Sem categoria",
+        }
+        amount = item["total"] or ZERO
+        if item["movement_type"] == FinancialMovement.MovementType.INCOME:
+            row = incomes.setdefault(category_id, {"category": category, "amount": ZERO})
+            row["amount"] += amount
+        else:
+            row = expenses.setdefault(category_id, {"category": category, "amount": ZERO})
+            if item["movement_type"] == FinancialMovement.MovementType.REFUND:
+                row["amount"] -= amount
+            else:
+                row["amount"] += amount
+
+    card_totals = CardTransaction.objects.filter(
+        user=user,
+        status=CardTransaction.Status.CONFIRMED,
+        purchase_date__gte=start,
+        purchase_date__lt=end,
+    ).values("category_id", "category__name").annotate(total=Sum("amount"))
+    for item in card_totals:
+        row = expenses.setdefault(item["category_id"], {
+            "category": {"id": item["category_id"], "name": item["category__name"]},
+            "amount": ZERO,
+        })
+        row["amount"] += item["total"] or ZERO
+
+    prepaid_totals = PrepaidCardEntry.objects.filter(
+        user=user,
+        entry_type=PrepaidCardEntry.EntryType.PURCHASE,
+        status=PrepaidCardEntry.Status.CONFIRMED,
+        event_date__gte=start,
+        event_date__lt=end,
+    ).values("category_id", "category__name").annotate(total=Sum("amount"))
+    for item in prepaid_totals:
+        row = expenses.setdefault(item["category_id"], {
+            "category": {"id": item["category_id"], "name": item["category__name"]},
+            "amount": ZERO,
+        })
+        row["amount"] += item["total"] or ZERO
+
+    expense_rows = sorted((row for row in expenses.values() if row["amount"]), key=lambda row: (-row["amount"], row["category"]["name"].casefold()))
+    income_rows = sorted((row for row in incomes.values() if row["amount"]), key=lambda row: (-row["amount"], row["category"]["name"].casefold()))
+    total_expenses = sum((row["amount"] for row in expense_rows), ZERO)
+    total_income = sum((row["amount"] for row in income_rows), ZERO)
+    max_category_expense = max([row["amount"] for row in expense_rows] + [ZERO])
+    max_category_income = max([row["amount"] for row in income_rows] + [ZERO])
+    for row in expense_rows:
+        row["width"] = int(max(row["amount"], ZERO) * 100 / max_category_expense) if max_category_expense else 0
+    for row in income_rows:
+        row["width"] = int(row["amount"] * 100 / max_category_income) if max_category_income else 0
+
+    month_labels = ("Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez")
+    trend = []
+    cursor = date(year, month, 1)
+    for _ in range(5):
+        cursor = date(cursor.year - (cursor.month == 1), 12 if cursor.month == 1 else cursor.month - 1, 1)
+    for _ in range(6):
+        cursor_end = date(cursor.year + (cursor.month == 12), 1 if cursor.month == 12 else cursor.month + 1, 1)
+        period = FinancialMovement.objects.filter(
+            user=user,
+            status__in=POSTED_STATUSES,
+            competence_date__gte=cursor,
+            competence_date__lt=cursor_end,
+        )
+        income_amount = _total(period.filter(movement_type=FinancialMovement.MovementType.INCOME))
+        expense_amount = _total(period.filter(movement_type=FinancialMovement.MovementType.EXPENSE))
+        expense_amount += _total(CardTransaction.objects.filter(
+            user=user, status=CardTransaction.Status.CONFIRMED,
+            purchase_date__gte=cursor, purchase_date__lt=cursor_end,
+        ))
+        expense_amount += _total(PrepaidCardEntry.objects.filter(
+            user=user, entry_type=PrepaidCardEntry.EntryType.PURCHASE,
+            status=PrepaidCardEntry.Status.CONFIRMED,
+            event_date__gte=cursor, event_date__lt=cursor_end,
+        ))
+        expense_amount -= _total(period.filter(movement_type=FinancialMovement.MovementType.REFUND))
+        trend.append({"year": cursor.year, "month": cursor.month, "label": f"{month_labels[cursor.month - 1]} {str(cursor.year)[-2:]}", "income": income_amount, "expenses": expense_amount})
+        cursor = cursor_end
+
+    maximum = max([max(item["income"], ZERO) for item in trend] + [max(item["expenses"], ZERO) for item in trend] + [ZERO])
+    for item in trend:
+        item["income_width"] = int(item["income"] * 100 / maximum) if maximum else 0
+        item["expense_width"] = int(item["expenses"] * 100 / maximum) if maximum else 0
+
+    return {
+        "period_year": year,
+        "period_month": month,
+        "period_label": f"{month:02d}/{year}",
+        "years": range(2000, max(timezone.localdate().year + 2, year + 1)),
+        "months": [
+            (1, "Janeiro"), (2, "Fevereiro"), (3, "Março"), (4, "Abril"),
+            (5, "Maio"), (6, "Junho"), (7, "Julho"), (8, "Agosto"),
+            (9, "Setembro"), (10, "Outubro"), (11, "Novembro"), (12, "Dezembro"),
+        ],
+        "expense_rows": expense_rows,
+        "income_rows": income_rows,
+        "total_expenses": total_expenses,
+        "total_income": total_income,
+        "net_result": total_income - total_expenses,
+        "trend": trend,
+    }

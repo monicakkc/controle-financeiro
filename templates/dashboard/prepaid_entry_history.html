@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Histórico pré-pago · Organização Financeira{% endblock %}
+{% block body %}
+<div class="app-shell">
+  {% include "partials/sidebar.html" %}
+  <main class="main-content">
+    <header class="topbar"><span class="eyebrow">SEU ESPAÇO FINANCEIRO</span><div class="user-chip"><span class="avatar">{{ request.user.username|first|upper }}</span><span>{{ request.user.username }}</span></div></header>
+    <section class="welcome-row"><div><p class="eyebrow accent">CARTÕES · HISTÓRICO</p><h1>{{ entry.description }}</h1><p class="welcome-copy">Alterações de operação, valor, data, conta, categoria e situação.</p></div><a class="secondary-link" href="{% url 'prepaid_entry_list' %}?mes={{ entry.event_date.month }}&ano={{ entry.event_date.year }}">Voltar aos lançamentos</a></section>
+    <section class="panel table-panel"><div class="table-scroll"><table><thead><tr><th>Quando</th><th>Ação</th><th>Antes</th><th>Depois</th></tr></thead><tbody>
+      {% for item in entries %}<tr><td>{{ item.created_at|date:"d/m/Y H:i" }}</td><td>{{ item.get_action_display }}</td><td>{% if item.before %}{{ item.before.type }} · {{ item.before.card }} · {{ item.before.event_date }} · R$ {{ item.before.amount }} · {{ item.before.status }}{% else %}—{% endif %}</td><td>{% if item.after %}{{ item.after.type }} · {{ item.after.card }} · {{ item.after.event_date }} · R$ {{ item.after.amount }} · {{ item.after.status }}{% else %}—{% endif %}</td></tr>{% endfor %}
+    </tbody></table></div></section>
+  </main>
+</div>
+{% endblock %}

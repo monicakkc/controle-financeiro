@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Categorias · Organização Financeira{% endblock %}
+{% block body %}
+<div class="app-shell">
+  {% include "partials/sidebar.html" %}
+  <main class="main-content">
+    <header class="topbar"><span class="eyebrow">SEU ESPAÇO FINANCEIRO</span><div class="user-chip"><span class="avatar">{{ request.user.username|first|upper }}</span><span>{{ request.user.username }}</span></div></header>
+    <section class="welcome-row"><div><p class="eyebrow accent">CADASTROS</p><h1>Categorias</h1><p class="welcome-copy">Organize receitas e despesas em categorias e subcategorias.</p></div><a class="primary-link" href="{% url 'category_create' %}">＋ Nova categoria</a></section>
+    <section class="panel table-panel">
+      {% if categories %}
+      <div class="table-scroll"><table><thead><tr><th>Categoria</th><th>Tipo</th><th>Categoria superior</th><th>Situação</th><th>Ações</th></tr></thead><tbody>
+      {% for category in categories %}<tr><td class="table-primary">{{ category.name }}</td><td>{{ category.get_kind_display }}</td><td>{{ category.parent.name|default:"—" }}</td><td>{% if category.is_active %}Ativa{% else %}Inativa{% endif %}</td><td><div class="row-actions">{% if category.is_active %}<a href="{% url 'category_edit' category.id %}">Editar</a>{% endif %}<form method="post" action="{% url 'category_toggle' category.id %}">{% csrf_token %}<button type="submit">{% if category.is_active %}Desativar{% else %}Reativar{% endif %}</button></form></div></td></tr>{% endfor %}
+      </tbody></table></div>
+      {% else %}<div class="empty-state"><span class="empty-state-icon">◇</span><strong>Nenhuma categoria cadastrada</strong><p>Use categorias para comparar o orçamento com as movimentações.</p><a class="primary-link" href="{% url 'category_create' %}">Criar primeira categoria</a></div>{% endif %}
+    </section>
+  </main>
+</div>
+{% endblock %}
