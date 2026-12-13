@@ -1,37 +1,143 @@
-# Aplicativo de Organização Financeira
+# Finanças Pessoais
 
-Versão funcional inicial: autenticação por sessão, painel responsivo com saldo atual e projeção explicável de caixa, contas, categorias, orçamento pontual e recorrente, movimentações com edição/cancelamento e histórico, lançamento assistido por texto e voz local com prévia em **Lançar por IA**, cartões de crédito e pré-pagos, compras à vista ou parceladas, faturas, pagamentos integrais, recargas, consumo pré-pago, importação assistida de CSV bancário, objetivos com caixinha e transferências, relatórios mensais por categoria, cadastro manual de dívidas e exportação autenticada de todos os registros do usuário em ZIP/CSV. Compras parceladas realizadas aparecem também como dívidas derivadas do saldo das parcelas ainda não pagas; não é criada outra despesa ou pagamento, e pagar a fatura reduz o saldo derivado. Compras futuras permanecem previsões até serem realizadas. O pagamento de uma dívida manual gera uma única despesa vinculada. Os saldos, condições e pagamentos das dívidas manuais são informados pela usuária; estimativas opcionais usam os dados inseridos e não são atualizadas nem verificadas com credores. O esquema mantém os registros vinculados ao usuário conectado. Não há lançamentos demonstrativos nem dados pessoais carregados. As regras atuais de saldo e painel são provisórias e estão documentadas em `docs/REGRAS_SALDOS_E_PAINEL.md`; orçamento está descrito em `docs/REGRAS_ORCAMENTO_MENSAL.md`; cartões em `docs/REGRAS_CARTOES.md`. Nenhum desses documentos afirma paridade célula a célula com a planilha. A validação funcional por etapa e as pendências de conferência estão em `docs/PLANO_DE_IMPLEMENTACAO.md`.
+Um sistema para organizar a vida financeira em um só lugar: o que entrou, o que saiu, o que está previsto, o que foi parcelado no cartão, quanto falta para cada objetivo e o que já está comprometido com dívidas.
 
-## Arquitetura inicial
+A ideia é simples: em vez de espalhar planilhas, extratos e anotações, você registra uma vez e o sistema mantém os saldos, o orçamento do mês e os relatórios atualizados.
 
-- Django 5.2 LTS para interface e autenticação.
-- MySQL 8.4 no mesmo ambiente isolado da aplicação.
-- Docker Compose spec para separar aplicação e banco dentro da VM Ubuntu Server LTS no VMware; com Podman, é necessário ter um provedor Compose instalado.
-- O banco e o serviço web não publicam portas diretamente. O proxy Caddy publica HTTP/HTTPS apenas no IP atual da VM; HTTP redireciona para HTTPS e o Django usa cookies seguros.
-- O núcleo de contas, categorias e movimentações já está representado no esquema inicial; datas de competência, vencimento e liquidação permanecem separadas.
+---
 
-Django mantém suporte oficial ao MySQL. A série 5.2 é LTS e recebe suporte estendido até abril de 2028. [Bancos suportados](https://docs.djangoproject.com/en/5.2/topics/install/) · [Ciclo de suporte](https://www.djangoproject.com/download/)
+## Visão do mês
 
-## Execução na VM Ubuntu
+A tela inicial funciona como um resumo do seu momento financeiro:
 
-1. Continue editando o código neste workspace do Windows. Quando formos executar, copie a pasta `app` para o disco local da VM Ubuntu pelo recurso de pastas compartilhadas do VMware.
-2. Confirme que `docker ps` consegue falar com o Podman e que `docker compose version` responde; o comando `docker` é fornecido por `podman-docker` e Compose usa um provedor externo. [Documentação do Podman Compose](https://docs.podman.io/en/latest/markdown/podman-compose.1.html)
-3. Publique a versão atual a partir da pasta compartilhada com `bash /mnt/hgfs/setup-vm.sh`. Na primeira execução, o script cria o `.env` privado com senhas aleatórias; o arquivo fica em `/opt/finapp` dentro da VM, fora do Drive.
-4. Crie o primeiro usuário de acesso com `cd /opt/finapp && docker compose exec web python manage.py createsuperuser`.
-5. Abra `https://<IP exibido pelo script>/entrar/`. Na primeira implantação, o script exporta a CA pública para `app/finapp-local-ca.crt`; instale esse certificado como raiz confiável em cada dispositivo. Consulte `docs/HTTPS_ACESSO_LOCAL.md`.
+- **Saldo de cada conta** hoje e a previsão até o fim do mês.
+- **Aviso de saldo negativo**, quando as contas ou as previsões indicam que o dinheiro não vai cobrir os compromissos.
+- **Movimentações do mês** em um só painel.
+- **Atalho para lançar** uma despesa ou receita sem sair da tela.
 
-O volume MySQL, o `.env` e a chave privada da autoridade certificadora local permanecem nos volumes/disco Linux da VM. O backup criptografado do banco é separado dos arquivos ativos. O HTTPS atual é destinado à rede local; acesso de fora de casa exige VPN. Não encaminhe portas no roteador.
+Dá para navegar entre meses e comparar o que foi planejado com o que realmente aconteceu.
 
-## Estado da descoberta
+## Lançar por IA
 
-Uma primeira leitura estrutural da exportação `.xlsx` foi registrada em `docs/MAPEAMENTO_PLANILHA.md`. Ela mostra a distribuição e os tipos de fórmulas, sem armazenar valores pessoais. A revisão semântica e os casos de conciliação continuam antes de implementar as regras de saldo, orçamento, cartões, dívidas e metas.
+Você escreve (ou dita) do jeito que fala — por exemplo, *"mercado 87,50 no débito ontem"* — e o sistema monta uma **prévia do lançamento** com valor, data, tipo e categoria sugerida.
 
-## Publicar alterações na VM
+Nada é gravado sem a sua confirmação: você revisa, ajusta o que quiser e só então salva. O reconhecimento acontece dentro da sua própria máquina, sem enviar seus dados para serviços externos.
 
-O código fica na pasta compartilhada. Para copiar as alterações ao disco local da VM e reconstruir os containers, execute como `root` na VM:
+## Movimentações
 
-```bash
-bash /mnt/hgfs/setup-vm.sh
-```
+O coração do sistema: cada entrada e saída de dinheiro, com:
 
-O script preserva o `.env` e o volume MySQL. O arquivo `.env` e o banco permanecem no disco da VM, fora do Drive.
+- data, valor, conta e categoria;
+- descrição livre;
+- situação (previsto ou realizado);
+- histórico de alterações, para saber o que mudou e quando;
+- cancelamento sem apagar o registro — o histórico financeiro continua confiável.
+
+A lista é paginada, então continua rápida mesmo com anos de lançamentos.
+
+## Contas e categorias
+
+**Contas** representam onde o dinheiro está: conta corrente, poupança, carteira, investimento. Cada uma tem saldo próprio, e você pode ativá-las ou desativá-las conforme a fase da vida.
+
+**Categorias** organizam os gastos e as receitas (moradia, mercado, transporte, saúde, lazer…). Elas alimentam o orçamento, os relatórios e as sugestões de classificação na importação de extratos.
+
+## Orçamento
+
+Você define quanto pretende gastar em cada categoria no mês e acompanha o quanto já foi usado, com indicadores visuais de consumo.
+
+- **Orçamento recorrente**: um valor que se repete todo mês sem precisar recriar.
+- **Copiar o mês anterior**: reaproveita o planejamento e ajusta só o que mudou.
+- **Encerrar uma recorrência** quando aquele gasto deixa de existir.
+
+## Cartões
+
+O módulo de cartões cobre tanto o crédito quanto o pré-pago:
+
+**Cartão de crédito**
+- compras à vista ou parceladas;
+- agrupamento automático por fatura;
+- fechamento de fatura e registro de pagamento integral;
+- as parcelas ainda não pagas aparecem como compromisso futuro, sem duplicar despesas.
+
+**Cartão pré-pago**
+- recargas e consumo do saldo;
+- histórico de cada movimento, com cancelamento quando necessário.
+
+Cada compra guarda seu próprio histórico de alterações, igual às movimentações.
+
+## Importar extrato
+
+Em vez de digitar linha por linha, você envia o arquivo do banco (CSV ou OFX) e o sistema:
+
+1. lê o arquivo e mostra as colunas encontradas;
+2. deixa você indicar o que é data, valor, descrição e tipo;
+3. sugere a categoria de cada lançamento;
+4. evita duplicar o que já foi importado;
+5. mostra uma prévia para revisão antes de confirmar.
+
+Com o uso, ele aprende: as **regras de memória** guardam a categoria que você escolheu para cada descrição, e a próxima importação já vem classificada.
+
+## Objetivos
+
+Metas com prazo e valor, como reserva de emergência, viagem ou troca de carro. Cada aporte fica registrado, dá para editar ou cancelar, e o sistema mostra o quanto já foi guardado e quanto falta.
+
+## Dívidas
+
+Cadastro de dívidas com credor, saldo, parcelas e condições informadas por você. O sistema:
+
+- registra os pagamentos, cada um vinculado à dívida;
+- acompanha o quanto já foi pago e o que falta;
+- mantém o histórico de alterações e de pagamentos;
+- trata as parcelas de cartão ainda em aberto como parte do seu endividamento.
+
+Os valores e condições são os que você informa — o sistema organiza, não consulta credores.
+
+## Relatórios
+
+Visão mensal por categoria, para responder perguntas como:
+
+- para onde o dinheiro foi neste mês?
+- quanto cada categoria consumiu do orçamento?
+- como este mês se compara com os anteriores?
+
+## Exportar dados
+
+Um botão gera um arquivo compactado com **todos os seus registros** em CSV: contas, categorias, movimentações, orçamentos, cartões, faturas, objetivos e dívidas.
+
+Seus dados são seus: você pode levar tudo embora quando quiser, sem pedir para ninguém.
+
+---
+
+## Segurança e privacidade
+
+- O acesso é individual, por login e senha; cada pessoa vê apenas os próprios dados.
+- Muitas tentativas de senha errada bloqueiam temporariamente o acesso, dificultando ataques.
+- A conexão é criptografada por HTTPS, e o navegador é instruído a sempre usar a versão segura.
+- O sistema roda dentro da sua própria rede, sem depender de serviços de terceiros. Para acessar de fora de casa, o caminho recomendado é uma VPN — não abra portas no roteador.
+- Os lançamentos guardam histórico: alterações e cancelamentos ficam registrados, em vez de desaparecerem.
+
+## Backup
+
+O banco de dados é copiado e **criptografado** automaticamente, e as cópias antigas são removidas depois de um tempo para não ocupar espaço sem limite. O sistema também permite **testar a restauração** de uma cópia sem tocar nos dados reais, para garantir que o backup realmente funciona quando for preciso.
+
+## Como começar
+
+1. Acesse o endereço do sistema na sua rede e faça login.
+2. Cadastre suas **contas** (onde o dinheiro está).
+3. Revise as **categorias** e ajuste às suas.
+4. Monte o **orçamento** do mês.
+5. Comece a lançar: pelo formulário, pelo **Lançar por IA** ou importando o extrato do banco.
+
+Não há dados de exemplo: o sistema começa vazio e mostra apenas o que você registrar.
+
+---
+
+## Para quem cuida do sistema
+
+A instalação, o HTTPS local, as regras de cálculo, a restauração de backup e o relatório de qualidade estão documentados em [`docs/`](docs/), com destaque para:
+
+- [`docs/RESTAURACAO_BACKUP.md`](docs/RESTAURACAO_BACKUP.md) — como verificar e restaurar uma cópia do banco.
+- [`docs/RELATORIO_QA_FINAL_2026-12-13.md`](docs/RELATORIO_QA_FINAL_2026-12-13.md) — evidências de validação e operação.
+- [`docs/REGRAS_SALDOS_E_PAINEL.md`](docs/REGRAS_SALDOS_E_PAINEL.md) — como os saldos e o painel são calculados.
+- [`docs/REGRAS_ORCAMENTO_MENSAL.md`](docs/REGRAS_ORCAMENTO_MENSAL.md) e [`docs/REGRAS_CARTOES.md`](docs/REGRAS_CARTOES.md) — regras de orçamento e cartões.
+- [`docs/HTTPS_ACESSO_LOCAL.md`](docs/HTTPS_ACESSO_LOCAL.md) — certificado e acesso na rede local.
