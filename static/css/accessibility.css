@@ -933,4 +933,16 @@ details.collapsible-panel[open] > .collapsible-heading::after {
   .app-shell.nav-open ~ .mobile-tabbar {
     display: none;
   }
+
+  /* Nome do usuário visível no topo do celular (antes ficava fonte 0px) */
+  .user-chip {
+    font-size: 12px;
+  }
+
+  .user-chip span:last-child {
+    max-width: 120px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 }
