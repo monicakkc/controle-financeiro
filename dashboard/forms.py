@@ -91,6 +91,11 @@ class ProfileEditForm(forms.ModelForm):
             "last_name": "Sobrenome",
             "email": "Email de recuperação",
         }
+        widgets = {
+            "first_name": forms.TextInput(attrs={"placeholder": "Seu nome", "autocomplete": "given-name"}),
+            "last_name": forms.TextInput(attrs={"placeholder": "Seu sobrenome", "autocomplete": "family-name"}),
+            "email": forms.EmailInput(attrs={"placeholder": "voce@exemplo.com", "autocomplete": "email"}),
+        }
 
     def clean_email(self):
         return _unique_email(self.cleaned_data["email"].strip().lower(), exclude_pk=self.instance.pk)
