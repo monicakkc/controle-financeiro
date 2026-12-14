@@ -27,7 +27,7 @@ RECIPIENT="$(cat "$RECIPIENT_FILE")"
 cd "$APP_DIR"
 
 docker compose exec -T db sh -ec \
-  'export MYSQL_PWD="$MYSQL_PASSWORD"; exec mysqldump --single-transaction --quick --skip-lock-tables --no-tablespaces --user="$MYSQL_USER" "$MYSQL_DATABASE"' \
+  'export MYSQL_PWD="$MYSQL_PASSWORD"; exec mysqldump --single-transaction --quick --skip-lock-tables --no-tablespaces --routines --triggers --events --default-character-set=utf8mb4 --user="$MYSQL_USER" "$MYSQL_DATABASE"' \
   | gzip -c \
   | age --encrypt --recipient "$RECIPIENT" > "$LOCAL_TMP"
 
@@ -39,5 +39,6 @@ age --decrypt --identity /root/.config/finapp/backup-identity.txt "$LOCAL_TMP" |
 
 cp "$LOCAL_TMP" "$PARTIAL"
 mv "$PARTIAL" "$BACKUP_DIR/$NAME"
-find "$BACKUP_DIR" -maxdepth 1 -type f -name 'finapp-mysql-*.sql.gz.age' -mtime +30 -delete
+# A retenção (30 dias, preservando os 3 mais recentes) é responsabilidade do
+# finapp-backup-cleanup, instalado por setup-backup-cleanup.sh.
 echo "Backup criptografado criado: $BACKUP_DIR/$NAME"

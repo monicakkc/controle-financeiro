@@ -26,8 +26,8 @@ Consolidar a revisão de QA sênior da aplicação de controle financeiro após 
 | HSTS | `max-age=31536000; includeSubDomains; preload` |
 | Rate limit no login | 429 após 5 tentativas em 5 minutos |
 | Paginação nas listagens | 50 itens por página em 3 telas |
-| Testes automatizados | 14 testes, todos aprovados |
-| Backup criptografado diário | `finapp-db-backup.timer` ativo |
+| Testes automatizados | 27 testes aprovados na VM em 2026-12-14 (14 existentes + 13 operacionais) |
+| Backup criptografado diário | cron diário (novo padrão; timer systemd desativado) |
 | Restauração de backup validada | 35 tabelas, HTTP 200 em ambiente isolado |
 | Sincronização Windows → VM | conferida por `md5sum` |
 
@@ -125,7 +125,7 @@ Os contêineres temporários serão removidos agora.
 Estado do agendamento:
 
 ```
-finapp-db-backup.timer   diário, 02:00 UTC (23:00 de Brasília)
+cron diário  02:00 America/Sao_Paulo (timer systemd desativado)
 ```
 
 Backups existentes na share `finapp-backups`:
@@ -153,17 +153,21 @@ finapp-recovery-key.txt.age
 
 ### 7.1 Rotina diária (automática)
 
-O backup roda por **cron** (`/etc/cron.d/finapp-backup`), todos os dias às 02:00 de America/Sao_Paulo, chamando `/usr/local/sbin/finapp-db-backup-3d`. Esse wrapper só executa o backup quando passaram 72 horas desde o último (estado em `/var/lib/finapp-backup/last-run`), garantindo o intervalo real de 3 dias sem a distorção do `*/3` do cron na virada do mês. O backup executa `backup-db.sh`: dump com `--single-transaction`, compressão gzip, criptografia `age`, validação de integridade e publicação na share.
+O backup roda por **cron** (`/etc/cron.d/finapp-backup`), todos os dias às 02:00 de America/Sao_Paulo, chamando `/usr/local/sbin/finapp-db-backup-scheduled`. O wrapper executa o backup no máximo uma vez por dia (controle em `/var/lib/finapp-backup/last-run`), grava o resultado em `/var/lib/finapp-backup/last-status` e permite alerta de falha por `FINAPP_BACKUP_ALERT_CMD`. O backup executa `backup-db.sh`: dump com `--single-transaction`, rotinas, triggers e eventos, compressão gzip, criptografia `age`, validação de integridade e publicação na share.
 
-A retenção é garantida por duas camadas: o próprio `backup-db.sh` remove arquivos com mais de 30 dias, e o cron diário `/etc/cron.d/finapp-backup-cleanup` (03:15 America/Sao_Paulo) roda `/usr/local/sbin/finapp-backup-cleanup`, que registra em `/var/log/finapp-backup-cleanup.log` o que removeu, preserva sempre os 3 backups mais recentes e aborta se a share não estiver montada. A chave de recuperação `finapp-recovery-key.txt.age` não é afetada.
+> **Atualização de 2026-12-13:** esta configuração faz parte do branch de melhorias e ainda precisa ser aplicada na VM com `sudo bash /opt/finapp/setup-backup.sh` (que instala o cron e a limpeza) ou `sudo bash /opt/finapp/setup-backup-cron.sh`. O timer systemd antigo é desativado para não gerar backup duplicado.
+
+A retenção é garantida pelo cron diário `/etc/cron.d/finapp-backup-cleanup` (03:15 America/Sao_Paulo), que roda `/usr/local/sbin/finapp-backup-cleanup`, registra em `/var/log/finapp-backup-cleanup.log` o que removeu, preserva sempre os 3 backups mais recentes e aborta se a share não estiver montada. A chave de recuperação `finapp-recovery-key.txt.age` não é afetada. O `backup-db.sh` não apaga mais arquivos; a limpeza é responsabilidade exclusiva desse cron.
 
 ### 7.2 Rotina mensal (manual, recomendada)
 
 ```bash
-sudo bash /opt/finapp/verify-restore.sh
+cd /opt/finapp
+sudo bash restore-db.sh --verify-only
+sudo bash verify-restore.sh
 ```
 
-Confirma que o backup mais recente abre, importa e a aplicação sobe. Não altera a base real.
+O `--verify-only` testa o **mesmo caminho de importação do script de emergência** em um banco temporário, sem tocar no banco ativo. O `verify-restore.sh` complementa com containers isolados e inicialização completa do Django. Nenhum dos dois altera a base real.
 
 ### 7.3 Restauração real (somente em incidente)
 

@@ -118,7 +118,7 @@ Seus dados são seus: você pode levar tudo embora quando quiser, sem pedir para
 
 ## Backup
 
-O banco de dados é copiado e **criptografado** automaticamente, e as cópias antigas são removidas depois de um tempo para não ocupar espaço sem limite. O sistema também permite **testar a restauração** de uma cópia sem tocar nos dados reais, para garantir que o backup realmente funciona quando for preciso.
+O banco de dados é copiado e **criptografado** automaticamente **todos os dias**, e as cópias antigas são removidas depois de um tempo para não ocupar espaço sem limite. O sistema também permite **testar a restauração** de uma cópia sem tocar nos dados reais, para garantir que o backup realmente funciona quando for preciso.
 
 ## Como começar
 
@@ -138,6 +138,7 @@ A instalação, o HTTPS local, as regras de cálculo, a restauração de backup 
 
 - [`docs/RESTAURACAO_BACKUP.md`](docs/RESTAURACAO_BACKUP.md) — como verificar e restaurar uma cópia do banco.
 - [`docs/RELATORIO_QA_FINAL_2026-12-13.md`](docs/RELATORIO_QA_FINAL_2026-12-13.md) — evidências de validação e operação.
+- [`docs/ROTEIRO_MELHORIAS_2026-12-13.md`](docs/ROTEIRO_MELHORIAS_2026-12-13.md) — diagnóstico, prioridades e roteiro de melhorias.
 - [`docs/REGRAS_SALDOS_E_PAINEL.md`](docs/REGRAS_SALDOS_E_PAINEL.md) — como os saldos e o painel são calculados.
 - [`docs/REGRAS_ORCAMENTO_MENSAL.md`](docs/REGRAS_ORCAMENTO_MENSAL.md) e [`docs/REGRAS_CARTOES.md`](docs/REGRAS_CARTOES.md) — regras de orçamento e cartões.
 - [`docs/HTTPS_ACESSO_LOCAL.md`](docs/HTTPS_ACESSO_LOCAL.md) — certificado e acesso na rede local.
