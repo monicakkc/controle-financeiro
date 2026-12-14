@@ -1,5 +1,21 @@
 # Changelog
 
+## [Não publicado] — 2026-12-14 (Fase 6)
+
+### Adicionado
+
+- Serviço `upcoming_obligations(user, as_of, days=30)` em `dashboard/services.py`, reunindo movimentações previstas/pendentes, faturas abertas, pagamentos de dívidas, aportes de objetivos, movimentações confirmadas sem liquidação, importações para revisar, alertas de orçamento acima de 100% e de saldo projetado negativo — sem duplicar movimentos vinculados a dívidas/aportes.
+- Tela **Pendências** (`/pendencias/`) com filtro por período (7/30/90/365 dias) e opção “somente vencidas”, alertas classificados (vencido, até 7 dias, até 30 dias, orçamento, saldo negativo) e link para o registro de origem de cada item.
+- Contador de pendências no menu lateral (context processor `dashboard.context_processors.pending_badge`) e cartão **Pendências** no painel inicial.
+- Conciliação por conta na mesma tela: saldo inicial + entradas − saídas = saldo final (mesma regra de `_balances_as_of`, conferida em teste contra o painel), com itens pendentes destacados por conta.
+- Testes em `dashboard/tests/test_obligations.py` (11): datas-limite e virada de mês, faturas pagas/anuladas, deduplicação dívida/aporte, itens cancelados, isolamento por usuário e conciliação.
+
+### Validação na VM (2026-12-14)
+
+- Suíte completa na VM: **71 testes aprovados**.
+- Conferência no navegador em `/pendencias/`: badge 6 no menu, cartão no painel, itens reais (sem liquidação, importações aguardando revisão e alerta de saldo projetado negativo −R$ 9,17 na Nubank) com link para a origem; conciliação da Santander fechando (R$ 3.046,72 + R$ 10,00 − R$ 20,00 = R$ 3.036,72); menor fonte computada de 12 px e nenhum erro de console.
+- Três correções de texto aplicadas após a conferência (“itens”, “1 linha” e alerta próprio para importações) e revalidadas na VM (11 testes do módulo) e no navegador.
+
 ## [Não publicado] — 2026-12-14 (Fases 4 e 5)
 
 ### Adicionado

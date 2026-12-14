@@ -28,6 +28,7 @@ from dashboard.views import (
     movement_edit,
     movement_history,
     movement_list,
+    pending_obligations_list,
     payment_card_create,
     payment_card_edit,
     payment_card_list,
@@ -164,6 +165,7 @@ urlpatterns = [
     path("movimentacoes/<uuid:movement_id>/editar/", movement_edit, name="movement_edit"),
     path("movimentacoes/<uuid:movement_id>/cancelar/", movement_cancel, name="movement_cancel"),
     path("movimentacoes/<uuid:movement_id>/historico/", movement_history, name="movement_history"),
+    path("pendencias/", pending_obligations_list, name="pending_obligations"),
     path("", dashboard, name="dashboard"),
 ]
 

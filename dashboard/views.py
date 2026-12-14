@@ -21,7 +21,7 @@ from django.utils import timezone
 
 from .forms import CardInvoicePaymentForm, CardPurchaseForm, CardTransactionForm, CategoryForm, ConversationEntryTextForm, CsvImportCategoryRuleForm, CsvImportMappingForm, CsvImportUploadForm, DebtForm, DebtPaymentForm, FinancialAccountForm, FinancialGoalForm, GoalContributionForm, FinancialMovementForm, MonthlyBudgetForm, MonthlyBudgetRecurrenceForm, PaymentCardForm, PrepaidCardEntryForm
 from .models import CardInvoice, CardInvoiceAudit, CardInvoiceLine, CardInvoicePayment, CardInvoicePaymentAudit, CardPurchase, CardPurchaseAudit, CardTransaction, CardTransactionAudit, Category, CsvImportBatch, CsvImportCategoryRule, Debt, DebtAudit, DebtPayment, DebtPaymentAudit, FinancialAccount, FinancialGoal, GoalContribution, GoalContributionAudit, FinancialMovement, FinancialMovementAudit, MonthlyBudget, MonthlyBudgetRecurrence, PaymentCard, PrepaidCardEntry, PrepaidCardEntryAudit
-from .services import dashboard_snapshot, financial_report_snapshot, monthly_budget_snapshot
+from .services import account_reconciliation, dashboard_snapshot, financial_report_snapshot, monthly_budget_snapshot, upcoming_obligations
 from .movement_filters import filter_movements
 from .card_services import card_statement_snapshot, installment_schedule, invoice_dates, prepaid_card_balance
 from .debt_services import card_installment_debts, debt_estimate
@@ -724,6 +724,33 @@ def dashboard(request):
     context = dashboard_snapshot(request.user, year, month, today)
     context["conversation_form"] = ConversationEntryTextForm()
     return render(request, "dashboard/home.html", context)
+
+
+@login_required
+def pending_obligations_list(request):
+    today = timezone.localdate()
+    try:
+        days = int(request.GET.get("dias", 30))
+    except (TypeError, ValueError):
+        days = 30
+    days = max(1, min(days, 365))
+    only_overdue = request.GET.get("vencidas") == "1"
+
+    result = upcoming_obligations(request.user, today, days=days)
+    entries = result["entries"]
+    if only_overdue:
+        entries = [entry for entry in entries if entry["alert"] == "overdue"]
+
+    reconciliation = account_reconciliation(request.user, today)
+    return render(request, "dashboard/pending_obligations.html", {
+        "entries": entries,
+        "result": result,
+        "days": days,
+        "day_options": [7, 30, 90, 365],
+        "only_overdue": only_overdue,
+        "reconciliation_rows": reconciliation["rows"],
+        "as_of": today,
+    })
 
 
 def _export_csv_cell(value):

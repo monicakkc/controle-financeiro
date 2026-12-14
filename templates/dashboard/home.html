@@ -39,6 +39,7 @@
       <article class="summary-card"><div class="card-heading"><span>Resultado do mês</span><span class="card-symbol honey">≈</span></div><strong>R$ {{ result|brl }}</strong><span class="card-foot">Receitas menos despesas líquidas</span></article>
       <article class="summary-card"><div class="card-heading"><span>Saldo atual consolidado</span><span class="card-symbol navy">▤</span></div><strong>R$ {{ consolidated_balance|brl }}</strong><span class="card-foot">{{ account_count }} conta{{ account_count|pluralize:"s" }} ativa{{ account_count|pluralize:"s" }}</span></article>
       <article class="summary-card"><div class="card-heading"><span>{% if is_projection %}Saldo projetado{% else %}Saldo no fim do período{% endif %}</span><span class="card-symbol honey">↗</span></div><strong>R$ {{ projected_consolidated_balance|brl }}</strong><span class="card-foot">Até {{ projection_through_date|date:"d/m/Y" }} · {{ period_label }}</span></article>
+      <article class="summary-card"><div class="card-heading"><span>Pendências</span><span class="card-symbol burgundy">⚑</span></div><strong>{{ pending_count }} {% if pending_count == 1 %}item{% else %}itens{% endif %}</strong><span class="card-foot">Vencidas: R$ {{ pending_overdue_total|brl }} · <a class="text-link" href="{% url 'pending_obligations' %}">Ver pendências</a></span></article>
     </section>
 
     <section class="content-grid">

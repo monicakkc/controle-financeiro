@@ -291,3 +291,67 @@ body {
     grid-column: auto;
   }
 }
+
+/* Fase 6 — pendências, alertas e conciliação. */
+.menu-badge {
+  margin-left: auto;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--wine);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.alert-overdue {
+  background: #f5e9eb;
+  color: #8a3547;
+}
+
+.alert-due_7 {
+  background: #fbf3e4;
+  color: #85621f;
+}
+
+.alert-due_30,
+.alert-scheduled,
+.alert-review {
+  background: #f3f0ed;
+  color: #666066;
+}
+
+.alert-budget,
+.alert-negative {
+  background: #f5e9eb;
+  color: #8a4353;
+}
+
+.pending-filters label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pending-filters select {
+  min-height: 36px;
+  padding: 5px 9px;
+  border: 1px solid #e5dfdc;
+  border-radius: 7px;
+  background: #fffdfa;
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+}
+
+tr.has-pending td {
+  background: #fbf3e4;
+}
+
+.amount-in {
+  color: #476850;
+}
+
+.amount-out {
+  color: #8a3547;
+}

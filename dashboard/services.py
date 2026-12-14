@@ -2,9 +2,22 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from django.db.models import Sum
+from django.urls import reverse
 from django.utils import timezone
 
-from .models import CardInvoicePayment, CardTransaction, FinancialAccount, FinancialMovement, MonthlyBudget, MonthlyBudgetRecurrence, PrepaidCardEntry
+from .models import (
+    CardInvoice,
+    CardInvoicePayment,
+    CardTransaction,
+    CsvImportBatch,
+    DebtPayment,
+    FinancialAccount,
+    FinancialMovement,
+    GoalContribution,
+    MonthlyBudget,
+    MonthlyBudgetRecurrence,
+    PrepaidCardEntry,
+)
 from .card_services import card_statement_snapshot
 
 
@@ -470,3 +483,311 @@ def financial_report_snapshot(user, year, month):
         "net_result": total_income - total_expenses,
         "trend": trend,
     }
+
+
+def _movement_direction(movement_type):
+    if movement_type in (FinancialMovement.MovementType.INCOME, FinancialMovement.MovementType.REFUND):
+        return "in"
+    if movement_type == FinancialMovement.MovementType.ADJUSTMENT:
+        return "neutral"
+    return "out"
+
+
+def _alert_for(entry_date, as_of):
+    if entry_date < as_of:
+        return "overdue", "Vencido"
+    if entry_date <= as_of + timedelta(days=7):
+        return "due_7", "Vence em até 7 dias"
+    if entry_date <= as_of + timedelta(days=30):
+        return "due_30", "Vence em até 30 dias"
+    return "scheduled", "Programado"
+
+
+def _obligation_entry(kind, kind_label, title, entry_date, amount, direction, status_label, subtitle, url, as_of, alert=None):
+    if alert is None:
+        alert = _alert_for(entry_date, as_of)
+    return {
+        "kind": kind,
+        "kind_label": kind_label,
+        "title": title,
+        "subtitle": subtitle,
+        "date": entry_date,
+        "amount": amount,
+        "direction": direction,
+        "status_label": status_label,
+        "alert": alert[0],
+        "alert_label": alert[1],
+        "overdue": entry_date < as_of,
+        "url": url,
+    }
+
+
+def _pending_entries(user, as_of, horizon):
+    """Itens operacionais pendentes (sem os alertas agregados de orçamento/projeção)."""
+    entries = []
+
+    def movement_subtitle(movement):
+        parts = []
+        if movement.movement_type == FinancialMovement.MovementType.TRANSFER:
+            parts.append(f"{movement.account.name if movement.account_id else '—'} → {movement.destination_account.name if movement.destination_account_id else '—'}")
+        elif movement.account_id:
+            parts.append(movement.account.name)
+        if movement.category_id:
+            parts.append(movement.category.name)
+        return " · ".join(parts)
+
+    planned = (
+        FinancialMovement.objects.filter(
+            user=user,
+            status__in=(FinancialMovement.Status.PLANNED, FinancialMovement.Status.PENDING),
+        )
+        .exclude(debt_payment__isnull=False)
+        .exclude(goal_contribution__isnull=False)
+        .select_related("account", "category", "destination_account")
+    )
+    for movement in planned:
+        entry_date = movement.due_date or movement.settlement_date or movement.competence_date
+        if entry_date > horizon:
+            continue
+        entries.append(_obligation_entry(
+            "movement", movement.get_movement_type_display(), movement.description, entry_date,
+            movement.amount, _movement_direction(movement.movement_type),
+            movement.get_status_display(), movement_subtitle(movement),
+            reverse("movement_edit", args=[movement.pk]), as_of,
+        ))
+
+    unsettled = (
+        FinancialMovement.objects.filter(
+            user=user,
+            status__in=POSTED_STATUSES,
+            settlement_date__isnull=True,
+        )
+        .exclude(movement_type=FinancialMovement.MovementType.ADJUSTMENT)
+        .exclude(debt_payment__isnull=False)
+        .exclude(goal_contribution__isnull=False)
+        .select_related("account", "category", "destination_account")
+    )
+    for movement in unsettled:
+        entry_date = movement.due_date or movement.competence_date
+        if entry_date > horizon:
+            continue
+        entries.append(_obligation_entry(
+            "unsettled", "Sem liquidação", movement.description, entry_date,
+            movement.amount, _movement_direction(movement.movement_type),
+            movement.get_status_display(), movement_subtitle(movement),
+            reverse("movement_edit", args=[movement.pk]), as_of,
+        ))
+
+    invoices = (
+        CardInvoice.objects.filter(user=user, is_cancelled=False, due_date__lte=horizon)
+        .exclude(payment__isnull=False, payment__is_cancelled=False)
+        .select_related("card", "card__paying_account")
+    )
+    for invoice in invoices:
+        entries.append(_obligation_entry(
+            "invoice", "Fatura do cartão", f"Fatura · {invoice.card.name}", invoice.due_date,
+            invoice.amount, "out", "Fechada · não paga",
+            invoice.card.paying_account.name if invoice.card.paying_account_id else "Sem conta pagadora",
+            f"{reverse('card_invoice_list')}?mes={invoice.due_date.month}&ano={invoice.due_date.year}", as_of,
+        ))
+
+    debt_payments = (
+        DebtPayment.objects.filter(user=user, status=DebtPayment.Status.PLANNED, date__lte=horizon)
+        .select_related("debt", "account")
+    )
+    for payment in debt_payments:
+        entries.append(_obligation_entry(
+            "debt_payment", "Pagamento de dívida", f"Parcela · {payment.debt.name}", payment.date,
+            payment.amount, "out", payment.get_status_display(),
+            f"{payment.debt.creditor} · {payment.account.name}",
+            reverse("debt_payment_edit", args=[payment.pk]), as_of,
+        ))
+
+    contributions = (
+        GoalContribution.objects.filter(user=user, status=GoalContribution.Status.PLANNED, date__lte=horizon)
+        .select_related("goal", "source_account")
+    )
+    for contribution in contributions:
+        is_deposit = contribution.direction == GoalContribution.Direction.DEPOSIT
+        entries.append(_obligation_entry(
+            "goal_contribution", "Aporte de objetivo" if is_deposit else "Retirada de objetivo",
+            f"{'Aporte' if is_deposit else 'Retirada'} · {contribution.goal.name}", contribution.date,
+            contribution.amount, "out" if is_deposit else "in",
+            contribution.get_status_display(), contribution.source_account.name,
+            reverse("goal_contribution_edit", args=[contribution.pk]), as_of,
+        ))
+
+    imports = CsvImportBatch.objects.filter(user=user).exclude(
+        status=CsvImportBatch.Status.IMPORTED
+    ).select_related("account")
+    for batch in imports:
+        entries.append(_obligation_entry(
+            "import_review", "Importação para revisar", batch.file_name, batch.created_at.date(),
+            Decimal(batch.row_count), "neutral", batch.get_status_display(),
+            f"{batch.account.name} · {batch.row_count} linha{'s' if batch.row_count != 1 else ''}",
+            reverse("csv_import_map", args=[batch.pk]), as_of,
+            alert=("review", "Aguardando revisão"),
+        ))
+
+    return entries
+
+
+def _budget_alert_entries(user, as_of):
+    entries = []
+    snapshot = monthly_budget_snapshot(user, as_of.year, as_of.month, as_of)
+    month_end = date(as_of.year + (as_of.month == 12), 1 if as_of.month == 12 else as_of.month + 1, 1) - timedelta(days=1)
+    for row in snapshot["rows"]:
+        budget = row["budget"]
+        if budget.category.kind != "expense":
+            continue
+        if row["actual"] > budget.amount and budget.amount > ZERO:
+            percent = int(row["actual"] * 100 / budget.amount)
+            entries.append(_obligation_entry(
+                "budget_over", "Orçamento estourado", budget.category.name, month_end,
+                row["actual"] - budget.amount, "out", f"Acima de 100% ({percent}%)",
+                f"Planejado: R$ {budget.amount} · Realizado: R$ {row['actual']}",
+                f"{reverse('budget_list')}?mes={as_of.month}&ano={as_of.year}", as_of,
+                alert=("budget", "Orçamento acima de 100%"),
+            ))
+    return entries
+
+
+def _negative_projection_entries(user, as_of, horizon):
+    entries = []
+    snapshot = dashboard_snapshot(user, horizon.year, horizon.month, as_of)
+    for row in snapshot["negative_projection_rows"]:
+        account = row["account"]
+        entries.append(_obligation_entry(
+            "negative_projection", "Saldo projetado negativo", account.name,
+            snapshot["projection_through_date"], abs(row["balance"]), "out",
+            "Saldo projetado abaixo de zero", account.get_account_type_display(),
+            f"{reverse('dashboard')}?mes={horizon.month}&ano={horizon.year}", as_of,
+            alert=("negative", "Saldo projetado negativo"),
+        ))
+    return entries
+
+
+def _clamp_days(days):
+    try:
+        days = int(days)
+    except (TypeError, ValueError):
+        return 30
+    return max(1, min(days, 365))
+
+
+def upcoming_obligations(user, as_of=None, days=30):
+    as_of = as_of or timezone.localdate()
+    days = _clamp_days(days)
+    horizon = as_of + timedelta(days=days)
+
+    entries = _pending_entries(user, as_of, horizon)
+    entries.extend(_budget_alert_entries(user, as_of))
+    entries.extend(_negative_projection_entries(user, as_of, horizon))
+    entries.sort(key=lambda entry: (entry["date"], entry["title"].casefold()))
+
+    operational = [e for e in entries if e["kind"] not in ("budget_over", "negative_projection")]
+    overdue = [e for e in entries if e["alert"] == "overdue"]
+    return {
+        "entries": entries,
+        "as_of": as_of,
+        "days": days,
+        "horizon": horizon,
+        "count": len(entries),
+        "overdue_count": len(overdue),
+        "due_7_count": sum(1 for e in entries if e["alert"] == "due_7"),
+        "payable_total": sum((e["amount"] for e in operational if e["direction"] == "out"), ZERO),
+        "overdue_total": sum((e["amount"] for e in overdue if e["direction"] == "out"), ZERO),
+        "receivable_total": sum((e["amount"] for e in operational if e["direction"] == "in"), ZERO),
+    }
+
+
+def pending_summary(user, as_of=None, days=30):
+    """Contador leve para menu/painel (sem os snapshots agregados de alerta)."""
+    as_of = as_of or timezone.localdate()
+    horizon = as_of + timedelta(days=_clamp_days(days))
+    entries = _pending_entries(user, as_of, horizon)
+    overdue = [e for e in entries if e["alert"] == "overdue"]
+    return {
+        "count": len(entries),
+        "overdue_count": len(overdue),
+        "overdue_total": sum((e["amount"] for e in overdue if e["direction"] == "out"), ZERO),
+        "payable_total": sum((e["amount"] for e in entries if e["direction"] == "out"), ZERO),
+        "receivable_total": sum((e["amount"] for e in entries if e["direction"] == "in"), ZERO),
+    }
+
+
+def account_reconciliation(user, as_of=None):
+    """Saldo inicial + entradas − saídas = saldo final, espelhando `_balances_as_of`."""
+    as_of = as_of or timezone.localdate()
+    accounts = list(FinancialAccount.objects.filter(user=user, is_active=True).order_by("name"))
+    accounts_by_id = {account.pk: account for account in accounts}
+    entries_total = {account.pk: ZERO for account in accounts}
+    exits_total = {account.pk: ZERO for account in accounts}
+
+    movements = FinancialMovement.objects.filter(
+        user=user,
+        status__in=POSTED_STATUSES,
+        settlement_date__isnull=False,
+        settlement_date__lte=as_of,
+    ).select_related("account", "destination_account")
+    for movement in movements.iterator():
+        if movement.movement_type == FinancialMovement.MovementType.ADJUSTMENT:
+            continue
+        account = accounts_by_id.get(movement.account_id)
+        if account and movement.settlement_date > account.opening_date:
+            if movement.movement_type in (FinancialMovement.MovementType.INCOME, FinancialMovement.MovementType.REFUND):
+                entries_total[account.pk] += movement.amount
+            elif movement.movement_type in (FinancialMovement.MovementType.EXPENSE, FinancialMovement.MovementType.TRANSFER):
+                exits_total[account.pk] += movement.amount
+        destination = accounts_by_id.get(movement.destination_account_id)
+        if (
+            movement.movement_type == FinancialMovement.MovementType.TRANSFER
+            and destination
+            and movement.settlement_date > destination.opening_date
+        ):
+            entries_total[destination.pk] += movement.amount
+
+    payments = CardInvoicePayment.objects.filter(
+        user=user, is_cancelled=False, paid_date__lte=as_of
+    ).select_related("account")
+    for payment in payments.iterator():
+        account = accounts_by_id.get(payment.account_id)
+        if account and payment.paid_date > account.opening_date:
+            exits_total[account.pk] += payment.amount
+
+    loads = PrepaidCardEntry.objects.filter(
+        user=user,
+        entry_type=PrepaidCardEntry.EntryType.LOAD,
+        status=PrepaidCardEntry.Status.CONFIRMED,
+        event_date__lte=as_of,
+        account_id__in=list(accounts_by_id),
+    ).select_related("account")
+    for load in loads.iterator():
+        if load.account_id in accounts_by_id and load.event_date > load.account.opening_date:
+            exits_total[load.account_id] += load.amount
+
+    pending = {account.pk: {"count": 0, "total": ZERO} for account in accounts}
+    planned = FinancialMovement.objects.filter(
+        user=user,
+        status__in=(FinancialMovement.Status.PLANNED, FinancialMovement.Status.PENDING),
+    ).select_related("account", "destination_account")
+    for movement in planned:
+        for account_id in {movement.account_id, movement.destination_account_id}:
+            if account_id in pending:
+                pending[account_id]["count"] += 1
+                pending[account_id]["total"] += movement.amount
+
+    rows = []
+    for account in accounts:
+        opening = account.opening_balance if account.opening_date <= as_of else ZERO
+        balance = opening + entries_total[account.pk] - exits_total[account.pk]
+        rows.append({
+            "account": account,
+            "opening": opening,
+            "entries": entries_total[account.pk],
+            "exits": exits_total[account.pk],
+            "balance": balance,
+            "pending_count": pending[account.pk]["count"],
+            "pending_total": pending[account.pk]["total"],
+        })
+    return {"as_of": as_of, "rows": rows}

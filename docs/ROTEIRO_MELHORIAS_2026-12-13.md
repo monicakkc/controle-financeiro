@@ -358,6 +358,8 @@ Sem `--force`. Se o banco for recriado, usar `DROP DATABASE`/`CREATE DATABASE` c
 - A conciliação fecha com os saldos do painel.
 - Testes cobrem os cenários de data e status.
 
+> **Implementação local (2026-12-14):** serviço `upcoming_obligations(user, as_of, days=30)` em `services.py` reunindo os sete tipos de item (movimentos previstos/pendentes por `due_date` ou competência, faturas fechadas não pagas, parcelas planejadas de dívidas, aportes planejados, confirmadas sem liquidação, importações não importadas, orçamento acima de 100% e saldo projetado negativo via `dashboard_snapshot`), com movimentos vinculados a dívida/aporte excluídos da lista genérica para não duplicar. Tela `/pendencias/` com filtros de período e “somente vencidas”, alertas classificados e link para a origem; contador no menu via context processor leve (`pending_summary`), cartão no painel e conciliação por conta espelhando `_balances_as_of` (inclui pagamentos de fatura e recargas pré-pagas; ajustes fora, como no painel). 11 testes novos; suíte local com 71 testes OK. **Validado na VM (2026-12-14):** 71 testes aprovados e conferência no navegador em `/pendencias/` (badge e cartão com 6 itens, conciliação fechando com o painel, alerta de saldo projetado negativo, menor fonte de 12 px, zero erros de console).
+
 ### Fase 7 — Gráficos e relatórios (P2)
 
 **Objetivo:** mostrar tendência e distribuição sem depender de serviços externos.
