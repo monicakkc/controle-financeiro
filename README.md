@@ -111,7 +111,9 @@ Seus dados são seus: você pode levar tudo embora quando quiser, sem pedir para
 ## Segurança e privacidade
 
 - O acesso é individual, por login e senha; cada pessoa vê apenas os próprios dados.
-- Muitas tentativas de senha errada bloqueiam temporariamente o acesso, dificultando ataques.
+- A senha pode ser trocada em **Alterar senha**, sem depender do admin do Django.
+- Muitas tentativas de senha errada bloqueiam temporariamente o acesso, inclusive no login do admin, dificultando ataques.
+- O admin do Django fica desativado por padrão; quando habilitado, é somente leitura e restrito a superusuário.
 - A conexão é criptografada por HTTPS, e o navegador é instruído a sempre usar a versão segura.
 - O sistema roda dentro da sua própria rede, sem depender de serviços de terceiros. Para acessar de fora de casa, o caminho recomendado é uma VPN — não abra portas no roteador.
 - Os lançamentos guardam histórico: alterações e cancelamentos ficam registrados, em vez de desaparecerem.
@@ -137,6 +139,7 @@ Não há dados de exemplo: o sistema começa vazio e mostra apenas o que você r
 A instalação, o HTTPS local, as regras de cálculo, a restauração de backup e o relatório de qualidade estão documentados em [`docs/`](docs/), com destaque para:
 
 - [`docs/RESTAURACAO_BACKUP.md`](docs/RESTAURACAO_BACKUP.md) — como verificar e restaurar uma cópia do banco.
+- [`docs/SEGURANCA_ACESSO.md`](docs/SEGURANCA_ACESSO.md) — admin, troca de senha, limite de login e IP confiável.
 - [`docs/RELATORIO_QA_FINAL_2026-12-13.md`](docs/RELATORIO_QA_FINAL_2026-12-13.md) — evidências de validação e operação.
 - [`docs/ROTEIRO_MELHORIAS_2026-12-13.md`](docs/ROTEIRO_MELHORIAS_2026-12-13.md) — diagnóstico, prioridades e roteiro de melhorias.
 - [`docs/REGRAS_SALDOS_E_PAINEL.md`](docs/REGRAS_SALDOS_E_PAINEL.md) — como os saldos e o painel são calculados.

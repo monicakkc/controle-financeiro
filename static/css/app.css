@@ -13,3 +13,4 @@
 /* Keep navigation reachable when its items exceed the viewport height. */
 .sidebar{overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#d8cdca transparent}
 .sidebar nav{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#d8cdca transparent}
+.sidebar-bottom .account-link{display:block;padding:8px 12px;color:#91898d;font-size:12px;text-decoration:none}.sidebar-bottom .account-link:hover{color:var(--wine)}

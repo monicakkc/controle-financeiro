@@ -1,5 +1,29 @@
 # Changelog
 
+## [Não publicado] — 2026-12-14 (Fase 2)
+
+### Adicionado
+
+- Tela de alteração de senha em `/senha/`, com link na barra lateral e encerramento das outras sessões ao trocar a senha.
+- Limite de tentativas também em `/admin/login/`, com contador no cache compartilhado (tabela `finapp_cache`) e limite adicional por IP.
+- Testes de integração do limitador, das permissões do admin e da troca de senha em `dashboard/tests/test_security_hardening.py`.
+- Registro das tentativas de login (bloqueio, falha e sucesso) no logger `finapp.security`, sem senha.
+
+### Alterado
+
+- `/admin/` fica desativado por padrão (`ENABLE_ADMIN=false`) e responde 404; quando habilitado, exige superusuário e todos os modelos financeiros ficam somente leitura.
+- O IP do cliente passa a ser lido da última entrada confiável de `X-Forwarded-For`; o Caddy sobrescreve o cabeçalho para impedir valores forjados.
+- O comando do container web cria a tabela de cache antes das migrações (`manage.py createcachetable`).
+- `.env.example` e `setup-vm.sh` documentam `ENABLE_ADMIN`, `TRUSTED_PROXY_COUNT` e `LOGIN_RATE_LIMIT_IP_MAX_ATTEMPTS`.
+
+### Validação na VM (2026-12-14)
+
+- `/admin/` respondeu `404`, `/senha/` redirecionou para o login e `/entrar/` respondeu `200` com HSTS.
+- A tabela `finapp_cache` foi criada no banco `financas`.
+- Suíte completa: 42 testes, todos aprovados.
+- Teste manual com dois workers: 5 respostas `200` e a 6ª `429` no mesmo IP/usuário.
+- Logs do logger `finapp.security` registraram falha, bloqueio e sucesso, sem senha.
+
 ## [Não publicado] — 2026-12-13
 
 ### Adicionado
@@ -10,7 +34,7 @@
 - Registro de último status do backup (`/var/lib/finapp-backup/last-status`) e hook opcional `FINAPP_BACKUP_ALERT_CMD` para alerta de falha.
 - Teste de restauração pelo mesmo caminho do script de emergência (`restore-db.sh --verify-only`).
 - Dump do backup agora inclui rotinas, triggers e eventos (`--routines --triggers --events`).
-- 13 testes de regressão dos scripts operacionais em `dashboard/tests/test_operational_scripts.py` (restore, backup e agendamento).
+- 16 testes dos scripts e da configuração operacional em `dashboard/tests/test_operational_scripts.py` (restore, backup, agendamento, cache e Caddy).
 
 ### Alterado
 

@@ -6,9 +6,11 @@ O sistema já tem uma base funcional acima da média: modelo financeiro explíci
 
 O maior risco atual **não é falta de funcionalidade**: é a **recuperação de desastre**. O `restore-db.sh` importa o dump sem selecionar o banco e usa `--force`, o que pode terminar com código 0 sem restaurar os dados e deixar a aplicação parada. Esse é o primeiro item a corrigir.
 
-> **Status em 2026-12-14:** Fases 0 e 1 concluídas e validadas na VM. O `restore-db.sh` foi reescrito, o backup passou a ser diário por cron, o timer systemd foi desativado e a documentação foi atualizada. Nada foi enviado ao GitHub.
+> **Status em 2026-12-14:** Fases 0, 1 e 2 implementadas. O `restore-db.sh` foi reescrito, o backup passou a ser diário por cron, o timer systemd foi desativado, o admin ficou desativado por padrão e o login ganhou limite compartilhado entre workers. Nada foi enviado ao GitHub.
 >
-> **Evidências:** tag `v1.0-homologada-2026-12-13`; arquivos de conflito preservados fora do repositório e removidos; `bash -n` aprovado nos seis scripts; `restore-db.sh --verify-only` validado com o backup `finapp-mysql-20261214T010427Z.sql.gz.age` (35 tabelas, 35 movimentações lidas, banco ativo intacto); 27 testes aprovados na VM; `last-status` com `success`; timer `not-found`; aplicação `HTTP/2 200` com HSTS.
+> **Evidências da Fase 1:** tag `v1.0-homologada-2026-12-13`; `bash -n` aprovado nos seis scripts; `restore-db.sh --verify-only` validado com o backup `finapp-mysql-20261214T010427Z.sql.gz.age` (35 tabelas, 35 movimentações lidas, banco ativo intacto); 27 testes aprovados na VM; `last-status` com `success`; timer `not-found`; aplicação `HTTP/2 200` com HSTS.
+>
+> **Evidências da Fase 2:** `/admin/` retorna 404 com `ENABLE_ADMIN=false`; admin somente leitura e restrito a superusuário quando habilitado; limitador cobre `/entrar/` e `/admin/login/` com contador no MySQL; tela `/senha/` disponível; 42 testes aprovados na VM; teste manual com dois workers bloqueou a 6ª tentativa (`200` nas 5 primeiras e `429` na 6ª). Detalhes em `docs/SEGURANCA_ACESSO.md`.
 
 Depois dele, a ordem recomendada é:
 
@@ -208,6 +210,8 @@ Sem `--force`. Se o banco for recriado, usar `DROP DATABASE`/`CREATE DATABASE` c
 **Objetivo:** impedir que o admin contorne as regras e que o login seja atacado sem limite efetivo.
 
 **Esforço:** 1 a 2 dias.
+
+> **Status em 2026-12-14:** implementada. O admin fica desativado por padrão, a troca de senha ocorre em `/senha/` e o limitador usa a tabela de cache compartilhada, cobrindo também `/admin/login/`. Veja `docs/SEGURANCA_ACESSO.md`.
 
 **Passos:**
 

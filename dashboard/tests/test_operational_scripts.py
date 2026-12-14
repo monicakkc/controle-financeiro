@@ -84,5 +84,28 @@ class BackupScheduleTests(unittest.TestCase):
         )
 
 
+class SecurityConfigTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.compose = read_script("compose.yaml")
+        cls.caddy = read_script("Caddyfile")
+        cls.env_example = read_script(".env.example")
+
+    def test_cache_table_is_created_before_start(self):
+        self.assertIn("manage.py createcachetable", self.compose)
+        self.assertLess(
+            self.compose.index("createcachetable"),
+            self.compose.index("manage.py migrate"),
+        )
+
+    def test_caddy_overwrites_forwarded_for(self):
+        self.assertIn(
+            "header_up X-Forwarded-For {http.request.remote.host}", self.caddy
+        )
+
+    def test_admin_is_disabled_by_default(self):
+        self.assertIn("ENABLE_ADMIN=false", self.env_example)
+
+
 if __name__ == "__main__":
     unittest.main()
