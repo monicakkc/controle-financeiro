@@ -883,7 +883,7 @@ details.collapsible-panel[open] > .collapsible-heading::after {
     right: 12px;
     bottom: calc(12px + env(safe-area-inset-bottom, 0px));
     left: 12px;
-    z-index: 6;
+    z-index: 2;
     display: flex;
     align-items: center;
     justify-content: space-around;
@@ -927,5 +927,10 @@ details.collapsible-panel[open] > .collapsible-heading::after {
     color: #471525;
     font-size: 22px;
     line-height: 1;
+  }
+
+  /* Com a gaveta do menu aberta, a barra inferior some (não cobre Meu cadastro/Sair) */
+  .app-shell.nav-open ~ .mobile-tabbar {
+    display: none;
   }
 }
