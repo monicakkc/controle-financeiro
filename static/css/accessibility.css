@@ -794,6 +794,24 @@ tbody tr:hover {
   font-weight: 700;
 }
 
+/* Respiro entre ícone e rótulo no menu */
+.nav-icon {
+  flex: 0 0 24px;
+  width: 24px;
+  margin-right: 6px;
+  text-align: center;
+}
+
+.nav-group-title > span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.nav-link {
+  gap: 14px;
+}
+
 /* Painéis recolhíveis: setinha no cabeçalho */
 .collapsible-heading {
   cursor: pointer;
