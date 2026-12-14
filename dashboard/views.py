@@ -7,6 +7,7 @@ import re
 import unicodedata
 import zipfile
 from django.contrib.auth.decorators import login_required
+from django.contrib.auth import login as auth_login
 from django.contrib import messages
 from django.db import transaction
 from django.db.models import Max, Q
@@ -19,7 +20,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from django.utils import timezone
 
-from .forms import CardInvoicePaymentForm, CardPurchaseForm, CardTransactionForm, CategoryForm, ConversationEntryTextForm, CsvImportCategoryRuleForm, CsvImportMappingForm, CsvImportUploadForm, DebtForm, DebtPaymentForm, FinancialAccountForm, FinancialGoalForm, GoalContributionForm, FinancialMovementForm, MonthlyBudgetForm, MonthlyBudgetRecurrenceForm, PaymentCardForm, PrepaidCardEntryForm
+from .forms import CardInvoicePaymentForm, CardPurchaseForm, CardTransactionForm, CategoryForm, ConversationEntryTextForm, CsvImportCategoryRuleForm, CsvImportMappingForm, CsvImportUploadForm, DebtForm, DebtPaymentForm, FinancialAccountForm, FinancialGoalForm, GoalContributionForm, FinancialMovementForm, MonthlyBudgetForm, MonthlyBudgetRecurrenceForm, PaymentCardForm, PrepaidCardEntryForm, ProfileEditForm, RegistrationForm
 from .models import CardInvoice, CardInvoiceAudit, CardInvoiceLine, CardInvoicePayment, CardInvoicePaymentAudit, CardPurchase, CardPurchaseAudit, CardTransaction, CardTransactionAudit, Category, CsvImportBatch, CsvImportCategoryRule, Debt, DebtAudit, DebtPayment, DebtPaymentAudit, FinancialAccount, FinancialGoal, GoalContribution, GoalContributionAudit, FinancialMovement, FinancialMovementAudit, MonthlyBudget, MonthlyBudgetRecurrence, PaymentCard, PrepaidCardEntry, PrepaidCardEntryAudit
 from .services import account_reconciliation, dashboard_snapshot, financial_report_snapshot, monthly_budget_snapshot, upcoming_obligations
 from .movement_filters import filter_movements
@@ -724,6 +725,28 @@ def dashboard(request):
     context = dashboard_snapshot(request.user, year, month, today)
     context["conversation_form"] = ConversationEntryTextForm()
     return render(request, "dashboard/home.html", context)
+
+
+def user_register(request):
+    if request.user.is_authenticated:
+        return redirect("dashboard")
+    form = RegistrationForm(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        user = form.save()
+        auth_login(request, user)
+        messages.success(request, "Conta criada. Bem-vindo(a) ao seu espaço financeiro.")
+        return redirect("dashboard")
+    return render(request, "registration/register.html", {"form": form})
+
+
+@login_required
+def profile_edit(request):
+    form = ProfileEditForm(request.POST or None, instance=request.user)
+    if request.method == "POST" and form.is_valid():
+        form.save()
+        messages.success(request, "Cadastro atualizado.")
+        return redirect("profile_edit")
+    return render(request, "registration/profile_edit.html", {"form": form})
 
 
 @login_required

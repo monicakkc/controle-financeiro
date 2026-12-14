@@ -1,5 +1,20 @@
 # Changelog
 
+## [Não publicado] — 2026-12-14 (Cadastro de usuário e recuperação de senha)
+
+### Adicionado
+
+- Cadastro público de novo usuário em `/registrar/`, com link **Criar conta** na tela de login: apenas nome de usuário, email de recuperação (obrigatório e único) e senha com confirmação; a conta nova já entra logada.
+- Tela **Meu cadastro** (`/minha-conta/`) para alterar nome, sobrenome e email de recuperação, com link no menu lateral.
+- Fluxo de recuperação de senha (`/senha/recuperar/`, envio, confirmação e conclusão) usando o fluxo padrão do Django, com link **Esqueci minha senha** na tela de login.
+- Configuração de email por ambiente (`EMAIL_BACKEND`, `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS`, `DEFAULT_FROM_EMAIL`). Sem SMTP, o padrão é o backend de console: o link de recuperação vai para o log do container (simulação local documentada em `docs/SEGURANCA_ACESSO.md`).
+- Testes em `dashboard/tests/test_user_registration.py` (11): cadastro e login automático, email duplicado, senha fraca, edição de perfil, fluxo completo de recuperação com email simulado, email desconhecido e token inválido.
+
+### Validação local (2026-12-14)
+
+- Suíte completa local (SQLite em memória): **82 testes OK**; 52/52 templates compilados.
+- Falta validar na VM: suíte, cadastro de um usuário de teste e recuperação simulada pelo log do container.
+
 ## [Não publicado] — 2026-12-14 (Fase 6)
 
 ### Adicionado

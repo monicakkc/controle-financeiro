@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Criar conta · Organização Financeira{% endblock %}
+{% block body %}
+<main class="login-page">
+  <section class="login-card">
+    <a class="brand login-brand" href="{% url 'login' %}"><span class="brand-mark">f</span><span>finanças<span class="brand-subtitle">pessoais</span></span></a>
+    <p class="eyebrow accent">COMECE AGORA</p>
+    <h1>Crie sua conta</h1>
+    <p class="login-intro">Só o básico: um nome de usuário, seu email de recuperação e uma senha só sua.</p>
+    {% include "partials/form_errors.html" %}
+    <form method="post" class="login-form" novalidate>{% csrf_token %}
+      {% for field in form %}
+      <label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}
+      {% if field.help_text %}<small>{{ field.help_text }}</small>{% endif %}
+      {% for error in field.errors %}<span class="field-error">{{ error }}</span>{% endfor %}
+      {% endfor %}
+      <button type="submit" class="primary-button">Criar conta</button>
+    </form>
+    <p class="login-footnote">Já tem conta? <a class="text-link" href="{% url 'login' %}">Entrar</a></p>
+  </section>
+</main>
+{% endblock %}

@@ -166,3 +166,31 @@ docker compose run --rm --no-deps \
 
 O teste manual foi feito com o container web rodando com dois workers e o
 contador no MySQL. Depois do teste, o cache foi limpo com `cache.clear()`.
+
+## 9. Cadastro de usuário e recuperação de senha (2026-12-14)
+
+- A tela de login (`/entrar/`) tem links **Criar conta** (`/registrar/`) e
+  **Esqueci minha senha** (`/senha/recuperar/`).
+- O cadastro pede apenas nome de usuário, email de recuperação e senha
+  (com confirmação e validadores de força do Django). O email é único por
+  conta (comparação sem diferenciar maiúsculas) e o cadastro já entra
+  logado na Visão do mês. Cada usuário vê somente os próprios dados,
+  como já acontecia com as contas existentes.
+- Dentro do sistema, **Meu cadastro** (`/minha-conta/`) permite alterar
+  nome, sobrenome e o email de recuperação; o nome de usuário não é
+  editável. A troca de senha continua em `/senha/`.
+- A recuperação segue o fluxo padrão do Django (link pessoal, temporário
+  e de uso único, sem revelar se o email existe).
+- **Envio do email:** sem um provedor SMTP configurado, o padrão é o
+  backend de console (`EMAIL_BACKEND` não definido): a mensagem com o
+  link vai para o log do container, acessível com
+  `docker compose logs web` (procurar por `/senha/recuperar/`). É uma
+  simulação adequada ao ambiente local; o link sai no log somente para
+  quem tem acesso à VM. Para envio real, defina no `.env`:
+  `EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend`,
+  `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`,
+  `EMAIL_USE_TLS=true` e `DEFAULT_FROM_EMAIL` (ver `.env.example`).
+- Atenção: com o cadastro público, qualquer dispositivo com acesso à rede
+  local pode criar uma conta (isolada, sem acesso aos seus dados). Esse é
+  o comportamento desejado no uso doméstico atual; se o sistema for
+  exposto além da LAN, reavalie convites/fechamento do cadastro.

@@ -1,10 +1,54 @@
 from django import forms
+from django.contrib.auth import get_user_model
+from django.contrib.auth.forms import UserCreationForm
+from django.core.exceptions import ValidationError
 from django.db.models import Q
 from django.utils import timezone
 from decimal import Decimal
 import unicodedata
 
 from .models import CardInvoice, CardInvoicePayment, CardPurchase, CardTransaction, Category, CsvImportBatch, CsvImportCategoryRule, Debt, DebtPayment, FinancialAccount, FinancialGoal, GoalContribution, FinancialMovement, MonthlyBudget, MonthlyBudgetRecurrence, PaymentCard, PrepaidCardEntry
+
+User = get_user_model()
+
+
+def _unique_email(cleaned_email, exclude_pk=None):
+    queryset = User.objects.filter(email__iexact=cleaned_email)
+    if exclude_pk is not None:
+        queryset = queryset.exclude(pk=exclude_pk)
+    if queryset.exists():
+        raise ValidationError("Este email já está cadastrado em outra conta.")
+    return cleaned_email
+
+
+class RegistrationForm(UserCreationForm):
+    email = forms.EmailField(
+        label="Email de recuperação",
+        help_text="Será usado apenas para recuperar o acesso caso você esqueça a senha.",
+    )
+
+    class Meta:
+        model = User
+        fields = ("username", "email")
+        labels = {"username": "Nome de usuário"}
+
+    def clean_email(self):
+        return _unique_email(self.cleaned_data["email"].strip().lower())
+
+
+class ProfileEditForm(forms.ModelForm):
+    class Meta:
+        model = User
+        fields = ("first_name", "last_name", "email")
+        labels = {
+            "first_name": "Nome",
+            "last_name": "Sobrenome",
+            "email": "Email de recuperação",
+        }
+
+    def clean_email(self):
+        return _unique_email(self.cleaned_data["email"].strip().lower(), exclude_pk=self.instance.pk)
+
 
 
 class FinancialAccountForm(forms.ModelForm):

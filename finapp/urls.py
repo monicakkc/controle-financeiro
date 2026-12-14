@@ -75,11 +75,15 @@ from dashboard.views import (
     debt_payment_edit,
     debt_payment_cancel,
     debt_payment_history,
+    profile_edit,
+    user_register,
 )
 
 
 urlpatterns = [
     path("entrar/", auth_views.LoginView.as_view(template_name="registration/login.html"), name="login"),
+    path("registrar/", user_register, name="register"),
+    path("minha-conta/", profile_edit, name="profile_edit"),
     path("sair/", auth_views.LogoutView.as_view(), name="logout"),
     path(
         "senha/",
@@ -95,6 +99,38 @@ urlpatterns = [
             template_name="registration/password_change_done.html"
         ),
         name="password_change_done",
+    ),
+    path(
+        "senha/recuperar/",
+        auth_views.PasswordResetView.as_view(
+            template_name="registration/password_reset_form.html",
+            email_template_name="registration/password_reset_email.txt",
+            subject_template_name="registration/password_reset_subject.txt",
+            success_url=reverse_lazy("password_reset_done"),
+        ),
+        name="password_reset",
+    ),
+    path(
+        "senha/recuperar/enviado/",
+        auth_views.PasswordResetDoneView.as_view(
+            template_name="registration/password_reset_done.html"
+        ),
+        name="password_reset_done",
+    ),
+    path(
+        "senha/recuperar/<uidb64>/<token>/",
+        auth_views.PasswordResetConfirmView.as_view(
+            template_name="registration/password_reset_confirm.html",
+            success_url=reverse_lazy("password_reset_complete"),
+        ),
+        name="password_reset_confirm",
+    ),
+    path(
+        "senha/recuperada/",
+        auth_views.PasswordResetCompleteView.as_view(
+            template_name="registration/password_reset_complete.html"
+        ),
+        name="password_reset_complete",
     ),
     path("conversa/", conversation_entry, name="conversation_entry"),
     path("exportar-dados/", data_export, name="data_export"),

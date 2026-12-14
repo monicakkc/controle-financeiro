@@ -355,3 +355,22 @@ tr.has-pending td {
 .amount-out {
   color: #8a3547;
 }
+
+.login-links {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin: 14px 0 0;
+  color: #6f6a70;
+  font-size: 12px;
+}
+
+.login-links a {
+  color: var(--wine);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.login-links a:hover {
+  text-decoration: underline;
+}
