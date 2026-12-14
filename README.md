@@ -106,6 +106,8 @@ Visão mensal por categoria, para responder perguntas como:
 - quanto cada categoria consumiu do orçamento?
 - como este mês se compara com os anteriores?
 
+A página **Gráficos** complementa com tendência de 12 meses, distribuição por categoria, evolução do saldo consolidado, orçamento previsto × realizado e projeção × realizado — sempre com os dados em tabela e exportação CSV. Os gráficos aceitam filtros por período, conta, cartão e categoria.
+
 ## Exportar dados
 
 Um botão gera um arquivo compactado com **todos os seus registros** em CSV: contas, categorias, movimentações, orçamentos, cartões, faturas, objetivos e dívidas.

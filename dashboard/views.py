@@ -1,5 +1,7 @@
 import csv
 import hashlib
+from django.core.exceptions import ValidationError
+from django.contrib.auth.decorators import login_required
 import io
 import json
 import os
@@ -22,7 +24,7 @@ from django.utils import timezone
 
 from .forms import CardInvoicePaymentForm, CardPurchaseForm, CardTransactionForm, CategoryForm, ConversationEntryTextForm, CsvImportCategoryRuleForm, CsvImportMappingForm, CsvImportUploadForm, DebtForm, DebtPaymentForm, FinancialAccountForm, FinancialGoalForm, GoalContributionForm, FinancialMovementForm, MonthlyBudgetForm, MonthlyBudgetRecurrenceForm, PaymentCardForm, PrepaidCardEntryForm, ProfileEditForm, RegistrationForm
 from .models import CardInvoice, CardInvoiceAudit, CardInvoiceLine, CardInvoicePayment, CardInvoicePaymentAudit, CardPurchase, CardPurchaseAudit, CardTransaction, CardTransactionAudit, Category, CsvImportBatch, CsvImportCategoryRule, Debt, DebtAudit, DebtPayment, DebtPaymentAudit, FinancialAccount, FinancialGoal, GoalContribution, GoalContributionAudit, FinancialMovement, FinancialMovementAudit, MonthlyBudget, MonthlyBudgetRecurrence, PaymentCard, PrepaidCardEntry, PrepaidCardEntryAudit
-from .services import account_reconciliation, dashboard_snapshot, financial_report_snapshot, monthly_budget_snapshot, upcoming_obligations
+from .services import account_reconciliation, charts_snapshot, dashboard_snapshot, financial_report_snapshot, monthly_budget_snapshot, upcoming_obligations
 from .movement_filters import filter_movements
 from .card_services import card_statement_snapshot, installment_schedule, invoice_dates, prepaid_card_balance
 from .debt_services import card_installment_debts, debt_estimate
@@ -851,6 +853,77 @@ def data_export(request):
 def financial_reports(request):
     year, month = _selected_period(request)
     return render(request, "dashboard/reports.html", financial_report_snapshot(request.user, year, month))
+
+
+def _chart_filter(request, param, model, **filters):
+    raw = request.GET.get(param)
+    if not raw:
+        return None
+    try:
+        return model.objects.filter(user=request.user, **filters).get(pk=raw)
+    except (model.DoesNotExist, ValidationError, ValueError, TypeError):
+        return None
+
+
+def _chart_filters(request):
+    account = _chart_filter(request, "conta", FinancialAccount, is_active=True)
+    card = _chart_filter(
+        request, "cartao", PaymentCard, is_active=True, card_type=PaymentCard.CardType.CREDIT
+    )
+    category = _chart_filter(request, "categoria", Category, is_active=True)
+    return account, card, category
+
+
+@login_required
+def financial_charts(request):
+    year, month = _selected_period(request)
+    account, card, category = _chart_filters(request)
+    context = charts_snapshot(request.user, year, month, account=account, card=card, category=category)
+    context.update({
+        "accounts": FinancialAccount.objects.filter(user=request.user, is_active=True).order_by("name"),
+        "cards": PaymentCard.objects.filter(
+            user=request.user, is_active=True, card_type=PaymentCard.CardType.CREDIT
+        ).order_by("name"),
+        "categories": Category.objects.filter(user=request.user, is_active=True).order_by("kind", "name"),
+        "selected_account": str(account.pk) if account else "",
+        "selected_card": str(card.pk) if card else "",
+        "selected_category": str(category.pk) if category else "",
+    })
+    return render(request, "dashboard/charts.html", context)
+
+
+@login_required
+def financial_charts_csv(request):
+    from .templatetags.formatting import brl
+
+    year, month = _selected_period(request)
+    account, card, category = _chart_filters(request)
+    snapshot = charts_snapshot(request.user, year, month, account=account, card=card, category=category)
+
+    response = HttpResponse(content_type="text/csv; charset=utf-8")
+    response["Content-Disposition"] = f'attachment; filename="graficos-{year}-{month:02d}.csv"'
+    response.write("\ufeff")
+    writer = csv.writer(response, delimiter=";")
+    writer.writerow(["Série mensal (12 meses)"])
+    writer.writerow(["Mês", "Receitas", "Despesas líquidas", "Resultado", "Resultado acumulado"])
+    for row in snapshot["series"]:
+        writer.writerow([row["label"], brl(row["income"]), brl(row["expenses"]), brl(row["result"]), brl(row["cumulative_result"])])
+    writer.writerow([])
+    writer.writerow(["Evolução do saldo consolidado"])
+    writer.writerow(["Mês", "Saldo"])
+    for row in snapshot["balance_rows"]:
+        writer.writerow([row["label"], brl(row["balance"])])
+    writer.writerow([])
+    writer.writerow(["Distribuição de despesas por categoria", snapshot["period_label"]])
+    writer.writerow(["Categoria", "Valor", "% do total"])
+    for row in snapshot["distribution"]["expenses"]:
+        writer.writerow([row["category_name"], brl(row["amount"]), f"{row['percent']:.1f}%".replace(".", ",")])
+    writer.writerow([])
+    writer.writerow(["Orçamento previsto x realizado", snapshot["period_label"]])
+    writer.writerow(["Categoria", "Planejado", "Realizado", "% do planejado"])
+    for row in snapshot["budget"]["rows"]:
+        writer.writerow([row["category_name"], brl(row["planned"]), brl(row["actual"]), f"{row['percent']:.1f}%".replace(".", ",")])
+    return response
 
 
 @login_required

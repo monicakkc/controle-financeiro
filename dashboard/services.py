@@ -791,3 +791,349 @@ def account_reconciliation(user, as_of=None):
             "pending_total": pending[account.pk]["total"],
         })
     return {"as_of": as_of, "rows": rows}
+
+
+MONTH_LABELS_SHORT = ("Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez")
+
+
+def _month_start(year, month):
+    return date(year, month, 1)
+
+
+def _next_month_start(year, month):
+    return date(year + (month == 12), 1 if month == 12 else month + 1, 1)
+
+
+def _months_ending(year, month, count):
+    count = max(1, min(int(count or 12), 24))
+    periods = []
+    cursor = date(year, month, 1)
+    while len(periods) < count:
+        periods.append((cursor.year, cursor.month))
+        cursor = _next_month_start(cursor.year, cursor.month) - timedelta(days=32)
+        cursor = date(cursor.year, cursor.month, 1)
+    return list(reversed(periods))
+
+
+def _delta_percent(current, previous):
+    if not previous:
+        return None
+    return round(float((current - previous) * 100 / abs(previous)), 1)
+
+
+def monthly_series(user, year, month, months=12, account=None, card=None, category=None):
+    """Receitas, despesas líquidas e resultado por mês (mesma definição dos relatórios).
+
+    Filtros: conta restringe movimentações (e compras cuja fatura é paga por
+    ela); cartão restringe às compras daquele cartão (movimentações ficam de
+    fora); categoria restringe todas as fontes à categoria escolhida.
+    """
+    periods = _months_ending(year, month, months)
+    start = _month_start(*periods[0])
+    end = _next_month_start(year, month)
+    buckets = {
+        period: {"income": ZERO, "expenses": ZERO, "refunds": ZERO}
+        for period in periods
+    }
+
+    if card is None:
+        movements = FinancialMovement.objects.filter(
+            user=user,
+            status__in=POSTED_STATUSES,
+            competence_date__gte=start,
+            competence_date__lt=end,
+            movement_type__in=(
+                FinancialMovement.MovementType.INCOME,
+                FinancialMovement.MovementType.EXPENSE,
+                FinancialMovement.MovementType.REFUND,
+            ),
+        )
+        if account is not None:
+            movements = movements.filter(account=account)
+        if category is not None:
+            movements = movements.filter(category=category)
+        for item in movements.values("competence_date", "movement_type").annotate(total=Sum("amount")):
+            bucket = buckets[(item["competence_date"].year, item["competence_date"].month)]
+            amount = item["total"] or ZERO
+            if item["movement_type"] == FinancialMovement.MovementType.INCOME:
+                bucket["income"] += amount
+            elif item["movement_type"] == FinancialMovement.MovementType.REFUND:
+                bucket["refunds"] += amount
+            else:
+                bucket["expenses"] += amount
+
+    card_purchases = CardTransaction.objects.filter(
+        user=user,
+        status=CardTransaction.Status.CONFIRMED,
+        purchase_date__gte=start,
+        purchase_date__lt=end,
+    )
+    if card is not None:
+        card_purchases = card_purchases.filter(card=card)
+    if account is not None:
+        card_purchases = card_purchases.filter(card__paying_account=account)
+    if category is not None:
+        card_purchases = card_purchases.filter(category=category)
+    for item in card_purchases.values("purchase_date").annotate(total=Sum("amount")):
+        buckets[(item["purchase_date"].year, item["purchase_date"].month)]["expenses"] += item["total"] or ZERO
+
+    prepaid_purchases = PrepaidCardEntry.objects.filter(
+        user=user,
+        entry_type=PrepaidCardEntry.EntryType.PURCHASE,
+        status=PrepaidCardEntry.Status.CONFIRMED,
+        event_date__gte=start,
+        event_date__lt=end,
+    )
+    if card is not None:
+        prepaid_purchases = prepaid_purchases.filter(card=card)
+    if account is not None:
+        prepaid_purchases = prepaid_purchases.filter(account=account)
+    if category is not None:
+        prepaid_purchases = prepaid_purchases.filter(category=category)
+    for item in prepaid_purchases.values("event_date").annotate(total=Sum("amount")):
+        buckets[(item["event_date"].year, item["event_date"].month)]["expenses"] += item["total"] or ZERO
+
+    rows = []
+    cumulative = ZERO
+    for period_year, period_month in periods:
+        bucket = buckets[(period_year, period_month)]
+        expenses = bucket["expenses"] - bucket["refunds"]
+        result = bucket["income"] - expenses
+        cumulative += result
+        rows.append({
+            "year": period_year,
+            "month": period_month,
+            "label": f"{period_month:02d}/{period_year}",
+            "axis_label": MONTH_LABELS_SHORT[period_month - 1],
+            "income": bucket["income"],
+            "expenses": expenses,
+            "refunds": bucket["refunds"],
+            "result": result,
+            "cumulative_result": cumulative,
+        })
+    return rows
+
+
+def category_distribution(user, year, month, account=None, card=None, category=None):
+    """Distribuição por categoria do mês, espelhando `financial_report_snapshot`."""
+    start = _month_start(year, month)
+    end = _next_month_start(year, month)
+    expenses = {}
+    incomes = {}
+
+    def _category_row(store, category_id, category_name):
+        return store.setdefault(category_id, {"category_id": category_id, "category_name": category_name or "Sem categoria", "amount": ZERO})
+
+    movements = FinancialMovement.objects.filter(
+        user=user,
+        status__in=POSTED_STATUSES,
+        competence_date__gte=start,
+        competence_date__lt=end,
+        movement_type__in=(
+            FinancialMovement.MovementType.INCOME,
+            FinancialMovement.MovementType.EXPENSE,
+            FinancialMovement.MovementType.REFUND,
+        ),
+    )
+    if card is None:
+        if account is not None:
+            movements = movements.filter(account=account)
+        if category is not None:
+            movements = movements.filter(category=category)
+        for item in movements.values("category_id", "category__name", "movement_type").annotate(total=Sum("amount")):
+            amount = item["total"] or ZERO
+            if item["movement_type"] == FinancialMovement.MovementType.INCOME:
+                _category_row(incomes, item["category_id"], item["category__name"])["amount"] += amount
+            else:
+                row = _category_row(expenses, item["category_id"], item["category__name"])
+                row["amount"] += -amount if item["movement_type"] == FinancialMovement.MovementType.REFUND else amount
+
+    card_purchases = CardTransaction.objects.filter(
+        user=user,
+        status=CardTransaction.Status.CONFIRMED,
+        purchase_date__gte=start,
+        purchase_date__lt=end,
+    )
+    if card is not None:
+        card_purchases = card_purchases.filter(card=card)
+    if account is not None:
+        card_purchases = card_purchases.filter(card__paying_account=account)
+    if category is not None:
+        card_purchases = card_purchases.filter(category=category)
+    for item in card_purchases.values("category_id", "category__name").annotate(total=Sum("amount")):
+        _category_row(expenses, item["category_id"], item["category__name"])["amount"] += item["total"] or ZERO
+
+    prepaid_purchases = PrepaidCardEntry.objects.filter(
+        user=user,
+        entry_type=PrepaidCardEntry.EntryType.PURCHASE,
+        status=PrepaidCardEntry.Status.CONFIRMED,
+        event_date__gte=start,
+        event_date__lt=end,
+    )
+    if card is not None:
+        prepaid_purchases = prepaid_purchases.filter(card=card)
+    if account is not None:
+        prepaid_purchases = prepaid_purchases.filter(account=account)
+    if category is not None:
+        prepaid_purchases = prepaid_purchases.filter(category=category)
+    for item in prepaid_purchases.values("category_id", "category__name").annotate(total=Sum("amount")):
+        _category_row(expenses, item["category_id"], item["category__name"])["amount"] += item["total"] or ZERO
+
+    def _finalize(store):
+        rows = [row for row in store.values() if row["amount"] != ZERO]
+        total = sum((row["amount"] for row in rows), ZERO)
+        for row in rows:
+            row["percent"] = round(float(row["amount"] * 100 / total), 1) if total else 0.0
+            row["width"] = max(0.0, min(float(row["percent"]), 100.0))
+        rows.sort(key=lambda row: (-row["amount"], row["category_name"].casefold()))
+        return rows, total
+
+    expense_rows, total_expenses = _finalize(expenses)
+    income_rows, total_income = _finalize(incomes)
+    return {
+        "expenses": expense_rows,
+        "incomes": income_rows,
+        "total_expenses": total_expenses,
+        "total_income": total_income,
+    }
+
+
+def balance_evolution(user, year, month, months=12, account=None):
+    """Saldo consolidado (ou da conta filtrada) ao fim de cada mês da janela."""
+    if account is not None:
+        accounts = [account]
+    else:
+        accounts = list(FinancialAccount.objects.filter(user=user, is_active=True).order_by("name"))
+    rows = []
+    for period_year, period_month in _months_ending(year, month, months):
+        month_end = _next_month_start(period_year, period_month) - timedelta(days=1)
+        balances = _balances_as_of(user, accounts, month_end)
+        rows.append({
+            "year": period_year,
+            "month": period_month,
+            "label": f"{period_month:02d}/{period_year}",
+            "axis_label": MONTH_LABELS_SHORT[period_month - 1],
+            "balance": sum(balances.values(), ZERO),
+        })
+    return rows
+
+
+def budget_vs_actual(user, year, month):
+    snapshot = monthly_budget_snapshot(user, year, month, timezone.localdate())
+    rows = []
+    for row in snapshot["rows"]:
+        budget = row["budget"]
+        planned = budget.amount
+        actual = row["actual"]
+        percent = round(float(actual * 100 / planned), 1) if planned else 0.0
+        rows.append({
+            "category_name": budget.category.name,
+            "kind": budget.category.kind,
+            "planned": planned,
+            "actual": actual,
+            "difference": row["difference"],
+            "percent": percent,
+            "width": max(0.0, min(percent, 100.0)),
+        })
+    return {
+        "rows": rows,
+        "planned_income": snapshot["planned_income"],
+        "actual_income": snapshot["actual_income"],
+        "planned_expenses": snapshot["planned_expenses"],
+        "actual_expenses": snapshot["actual_expenses"],
+        "period_label": snapshot["period_label"],
+    }
+
+
+def projection_vs_actual(user, year, month):
+    snapshot = dashboard_snapshot(user, year, month, timezone.localdate())
+    return {
+        "income": snapshot["income"],
+        "expenses": snapshot["expenses"],
+        "result": snapshot["result"],
+        "actual_balance": snapshot["consolidated_balance"],
+        "projected_balance": snapshot["projected_consolidated_balance"],
+        "through_date": snapshot["projection_through_date"],
+        "is_projection": snapshot["is_projection"],
+        "events_count": len(snapshot["projection_events"]),
+        "period_label": snapshot["period_label"],
+    }
+
+
+def charts_snapshot(user, year, month, account=None, card=None, category=None):
+    extended = monthly_series(user, year, month, months=13, account=account, card=card, category=category)
+    series = extended[1:]
+    current = extended[-1]
+    previous_month = extended[-2]
+    previous_year = extended[0]
+
+    comparison = {
+        "current": current,
+        "previous_month": previous_month,
+        "previous_year": previous_year,
+        "income_delta_month": _delta_percent(current["income"], previous_month["income"]),
+        "income_delta_year": _delta_percent(current["income"], previous_year["income"]),
+        "expenses_delta_month": _delta_percent(current["expenses"], previous_month["expenses"]),
+        "expenses_delta_year": _delta_percent(current["expenses"], previous_year["expenses"]),
+        "result_delta_month": _delta_percent(current["result"], previous_month["result"]),
+        "result_delta_year": _delta_percent(current["result"], previous_year["result"]),
+    }
+
+    max_value = max([row["income"] for row in series] + [row["expenses"] for row in series] + [ZERO])
+    max_result = max([abs(row["result"]) for row in series] + [ZERO])
+    step = 560 / max(len(series) - 1, 1)
+    result_points = []
+    for index, row in enumerate(series):
+        center = 20 + index * step
+        row["income_height"] = max(0.0, float(row["income"] * 110 / max_value)) if max_value else 0.0
+        row["expense_height"] = max(0.0, float(row["expenses"] * 110 / max_value)) if max_value else 0.0
+        row["income_y"] = round(118 - row["income_height"], 1)
+        row["expense_y"] = round(118 - row["expense_height"], 1)
+        row["bar_x_income"] = round(center - 20, 1)
+        row["bar_x_expense"] = round(center + 2, 1)
+        row["center_x"] = round(center, 1)
+        result_y = 63 - (float(row["result"]) * 50 / float(max_result) if max_result else 0.0)
+        result_points.append(f"{center:.1f},{result_y:.1f}")
+    trend_chart = {
+        "max_value": max_value,
+        "result_points": " ".join(result_points),
+        "baseline_y": 118,
+        "zero_y": 63,
+    }
+
+    balance_rows = balance_evolution(user, year, month, months=12, account=account)
+    balances = [row["balance"] for row in balance_rows]
+    low = min(balances + [ZERO])
+    high = max(balances + [ZERO])
+    span = high - low
+    pad = span * Decimal("0.1") if span else (abs(high) * Decimal("0.1") or Decimal("1"))
+    low -= pad
+    high += pad
+    balance_points = []
+    for index, row in enumerate(balance_rows):
+        center = 20 + index * step
+        y = 110 - float((row["balance"] - low) * 100 / (high - low))
+        row["x"] = round(center, 1)
+        row["y"] = round(y, 1)
+        balance_points.append(f"{center:.1f},{y:.1f}")
+    balance_chart = {"points": " ".join(balance_points), "min_value": low, "max_value": high}
+
+    month_labels = [
+        "janeiro", "fevereiro", "março", "abril", "maio", "junho",
+        "julho", "agosto", "setembro", "outubro", "novembro", "dezembro",
+    ]
+    return {
+        "series": series,
+        "comparison": comparison,
+        "distribution": category_distribution(user, year, month, account=account, card=card, category=category),
+        "balance_rows": balance_rows,
+        "balance_chart": balance_chart,
+        "budget": budget_vs_actual(user, year, month),
+        "projection": projection_vs_actual(user, year, month),
+        "trend_chart": trend_chart,
+        "period_year": year,
+        "period_month": month,
+        "period_label": f"{month_labels[month - 1]} de {year}",
+        "months": [(number, label.title()) for number, label in enumerate(month_labels, start=1)],
+        "years": range(timezone.localdate().year - 5, timezone.localdate().year + 2),
+    }

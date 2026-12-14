@@ -387,6 +387,8 @@ Sem `--force`. Se o banco for recriado, usar `DROP DATABASE`/`CREATE DATABASE` c
 - Números conferem com os relatórios atuais.
 - Testes das séries.
 
+> **Implementação local (2026-12-14):** página `/graficos/` com SVG gerado no servidor (barras de receitas/despesas + linha do resultado em 12 meses; linha do saldo consolidado), barras CSS para distribuição por categoria e previsto × realizado, projeção × realizado via `dashboard_snapshot`, comparação com mês anterior e mesmo mês do ano anterior, filtros por período/conta/cartão/categoria, tabela acessível em `<details>` para cada gráfico, exportação CSV (`/graficos/exportar.csv`) e `@media print` com tabelas expandidas. Serviços novos em `services.py` reutilizam as definições de `financial_report_snapshot`/`dashboard_snapshot` (teste confere a igualdade dos totais). 10 testes novos; suíte local com 92 testes OK. **Validado na VM (2026-12-14):** 92 testes aprovados e conferência no navegador — números conferindo com Relatórios, CSV correto e, após a correção de localização (`|unlocalize`) nos atributos dos gráficos, console zerado com as barras renderizadas.
+
 ### Fase 8 — Recorrências de receitas e despesas (P2)
 
 **Objetivo:** parar de relançar manualmente aluguel, salário, assinaturas e contas fixas.
