@@ -444,6 +444,8 @@ Sem `--force`. Se o banco for recriado, usar `DROP DATABASE`/`CREATE DATABASE` c
 - Importação repetida não duplica.
 - Testes de regressão para cada formato.
 
+> **Implementação local (2026-12-14):** importação — parser OFX aceita `<CCSTMTRS>` com linhas marcadas por tipo e cartão de destino no mapeamento virando compras no cartão (pagamentos/estornos ignorados); confiança da sugestão por linha com prioridade memória exata > memória similar (Jaccard ≥ 0,5) > padrão; edição em lote de categoria persistida como sobrescrita; desfazer lote cancelando movimentos/compras criadas com auditoria (compras em fatura fechada preservadas) e status `undone` (migração 0021); duplicidade com tolerância de ±2 dias também contra compras do cartão; relatório do lote em página e CSV com o desfecho por linha. Lançamento por texto — confiança por campo e nomes não reconhecidos na prévia, casos `boleto` e `vencimento/vence dia N`, e desfazer a última ação pelo painel (movimento ou compra parcelada, com auditoria). 10 testes novos (+ OFX de cartão); suíte local com 112 testes OK. **Validado na VM (2026-12-14):** 112 testes aprovados e conferência no navegador — OFX de fatura importado só com as compras (pagamento ignorado), categoria em lote, relatório com desfechos, desfazer lote cancelando com auditoria; prévia por texto do boleto com confiança por campo e desfazer a última ação pelo painel.
+
 ### Fase 10 — Refatoração, performance e CI (P2/P3, contínuo)
 
 **Objetivo:** reduzir o custo de manutenção e detectar regressões antes da VM.

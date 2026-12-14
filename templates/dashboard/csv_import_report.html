@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% load formatting %}
+{% block title %}Relatório da importação · Organização Financeira{% endblock %}
+{% block body %}
+<div class="app-shell">
+  {% include "partials/sidebar.html" %}
+  <main class="main-content">
+    <header class="topbar"><span class="eyebrow">SEU ESPAÇO FINANCEIRO</span><div class="user-chip"><span class="avatar">{{ request.user.username|first|upper }}</span><span>{{ request.user.username }}</span></div></header>
+    <section class="welcome-row"><div><p class="eyebrow accent">IMPORTAR · RELATÓRIO</p><h1>{{ batch.file_name }}</h1><p class="welcome-copy">{{ batch.get_file_format_display }} · Conta: {{ batch.account.name }} · Situação: {{ batch.get_status_display }}</p></div><div><a class="secondary-link" href="{% url 'csv_import_report' batch.id %}?format=csv">⇩ Baixar CSV</a> <a class="secondary-link" href="{% url 'csv_import_map' batch.id %}">Ver lote</a></div></section>
+
+    <section class="summary-grid budget-summary" aria-label="Resumo do lote">
+      <article class="summary-card"><div class="card-heading"><span>Linhas no arquivo</span><span class="card-symbol burgundy">▤</span></div><strong>{{ batch.row_count }}</strong><span class="card-foot">Total lido</span></article>
+      <article class="summary-card"><div class="card-heading"><span>Importadas</span><span class="card-symbol green">✓</span></div><strong>{{ batch.imported_count }}</strong><span class="card-foot">Registros criados</span></article>
+      <article class="summary-card"><div class="card-heading"><span>Duplicadas</span><span class="card-symbol honey">≈</span></div><strong>{{ batch.duplicate_count }}</strong><span class="card-foot">Detectadas na prévia</span></article>
+      <article class="summary-card"><div class="card-heading"><span>Ignoradas</span><span class="card-symbol navy">—</span></div><strong>{{ batch.skipped_count }}</strong><span class="card-foot">Não selecionadas, inválidas ou pagamentos</span></article>
+    </section>
+
+    <section class="panel table-panel">
+      <div class="table-scroll"><table><caption class="sr-only">Desfecho por linha da importação</caption><thead><tr><th scope="col">Data</th><th scope="col">Descrição</th><th scope="col">Categoria</th><th scope="col" class="numeric">Valor</th><th scope="col">Resultado</th><th scope="col">Motivo</th></tr></thead><tbody>
+      {% for row in rows %}
+      <tr>
+        <td>{{ row.date|date:"d/m/Y"|default:"—" }}</td>
+        <td class="table-primary">{{ row.description }}</td>
+        <td>{{ row.category|default:"—" }}</td>
+        <td class="numeric">{% if row.amount != None %}R$ {{ row.amount|brl }}{% else %}—{% endif %}</td>
+        <td><span class="status-pill {% if row.outcome == 'importada' %}status-confirmed{% else %}status-cancelled{% endif %}">{{ row.outcome }}</span></td>
+        <td>{{ row.reason|default:"—" }}</td>
+      </tr>
+      {% empty %}
+      <tr><td colspan="6">Nenhuma linha no relatório.</td></tr>
+      {% endfor %}
+      </tbody></table></div>
+    </section>
+    <p class="budget-footnote">O motivo registra por que cada linha foi importada ou ignorada (duplicidade com tolerância de 2 dias, pagamento de fatura, inválida ou não selecionada). Se a importação foi desfeita, os registros aparecem importados aqui, mas estão cancelados com auditoria na origem.</p>
+  </main>
+</div>
+{% endblock %}

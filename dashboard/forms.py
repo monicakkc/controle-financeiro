@@ -609,6 +609,7 @@ class CsvImportMappingForm(forms.Form):
         initial="negative_expense",
     )
     default_category = forms.ModelChoiceField(queryset=Category.objects.none(), label="Categoria padrão (opcional)", required=False)
+    target_card = forms.ModelChoiceField(queryset=PaymentCard.objects.none(), label="Cartão de destino (somente OFX de fatura de cartão)", required=False)
 
     def __init__(self, *args, user, batch, **kwargs):
         super().__init__(*args, **kwargs)
@@ -621,12 +622,26 @@ class CsvImportMappingForm(forms.Form):
         self.fields["reference_column"].help_text = "Se o extrato tiver um ID estável por transação, mapeie-o para melhorar a detecção de reimportações. O app armazena apenas um hash do identificador."
         self.fields["default_category"].queryset = Category.objects.filter(user=user, is_active=True).order_by("kind", "name")
         self.fields["default_category"].label_from_instance = lambda category: f"{category.get_kind_display()} · {category.name}"
+        is_card_batch = (
+            batch.file_format == CsvImportBatch.FileFormat.OFX
+            and bool(batch.rows)
+            and batch.rows[0].get("_kind") == "credit_card"
+        )
+        if is_card_batch:
+            self.fields["target_card"].queryset = PaymentCard.objects.filter(
+                user=user, is_active=True, card_type=PaymentCard.CardType.CREDIT
+            ).order_by("name")
+        else:
+            del self.fields["target_card"]
         if batch.mapping:
             saved_mapping = dict(batch.mapping)
             category_id = saved_mapping.pop("default_category_id", "")
+            card_id = saved_mapping.pop("target_card_id", "")
             self.initial.update(saved_mapping)
             if category_id:
                 self.initial["default_category"] = category_id
+            if card_id and is_card_batch:
+                self.initial["target_card"] = card_id
         else:
             def normalized_header(value):
                 decomposed = unicodedata.normalize("NFKD", value.casefold())
@@ -655,6 +670,9 @@ class CsvImportMappingForm(forms.Form):
         category = cleaned.get("default_category")
         cleaned["default_category_id"] = str(category.pk) if category else ""
         cleaned.pop("default_category", None)
+        target_card = cleaned.get("target_card")
+        cleaned["target_card_id"] = str(target_card.pk) if target_card else ""
+        cleaned.pop("target_card", None)
         return cleaned
 
 

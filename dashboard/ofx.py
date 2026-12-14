@@ -27,8 +27,7 @@ def read_ofx(raw):
             continue
     if text is None:
         raise ValueError("Não consegui ler a codificação deste OFX. Exporte novamente em UTF-8 ou Windows-1252.")
-    if re.search(r"<CCSTMTRS\b", text, re.IGNORECASE):
-        raise ValueError("Este arquivo parece ser um extrato de cartão de crédito. Importe-o na área Cartões para evitar duplicar as compras.")
+    is_credit_card = bool(re.search(r"<CCSTMTRS\b", text, re.IGNORECASE))
 
     starts = list(re.finditer(r"<STMTTRN\b[^>]*>", text, re.IGNORECASE))
     if not starts:
@@ -54,6 +53,8 @@ def read_ofx(raw):
             "NAME": description,
             "TRNAMT": value(block, "TRNAMT"),
             "FITID": value(block, "FITID"),
+            "TRNTYPE": value(block, "TRNTYPE"),
+            "_kind": "credit_card" if is_credit_card else "bank",
         })
         if len(rows) > MAX_OFX_ROWS:
             raise ValueError(f"O arquivo excede o limite de {MAX_OFX_ROWS} transações.")
