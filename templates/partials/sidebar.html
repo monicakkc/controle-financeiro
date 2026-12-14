@@ -23,6 +23,7 @@
   </nav>
   <div class="sidebar-bottom">
     <div class="privacy-note"><span class="privacy-dot"></span>Seus dados ficam privados</div>
+    <a class="account-link{% if request.resolver_match.url_name == 'profile_edit' %} active{% endif %}"{% if request.resolver_match.url_name == 'profile_edit' %} aria-current="page"{% endif %} href="{% url 'profile_edit' %}">Meu cadastro</a>
     <a class="account-link" href="{% url 'password_change' %}">Alterar senha</a>
     <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button class="logout-button" type="submit">Sair da conta</button></form>
   </div>

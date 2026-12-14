@@ -117,6 +117,8 @@ Seus dados são seus: você pode levar tudo embora quando quiser, sem pedir para
 ## Segurança e privacidade
 
 - O acesso é individual, por login e senha; cada pessoa vê apenas os próprios dados.
+- Quem ainda não tem conta pode **criar uma** na própria tela de login (nome de usuário, email de recuperação e senha) e editar nome/email em **Meu cadastro**.
+- Se esquecer a senha, dá para recuperá-la pelo email de recuperação (**Esqueci minha senha** na tela de login). Como o sistema roda na rede local, o email pode ser simulado no log do servidor até haver um provedor SMTP configurado — detalhes em `docs/SEGURANCA_ACESSO.md`.
 - A senha pode ser trocada em **Alterar senha**, sem depender do admin do Django.
 - Muitas tentativas de senha errada bloqueiam temporariamente o acesso, inclusive no login do admin, dificultando ataques.
 - O admin do Django fica desativado por padrão; quando habilitado, é somente leitura e restrito a superusuário.

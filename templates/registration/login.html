@@ -9,6 +9,7 @@
     <p class="login-intro">Entre para acompanhar sua vida financeira com calma e clareza.</p>
     {% if form.errors %}<div class="form-error" role="alert">Usuário ou senha não conferem. Tente novamente.</div>{% endif %}
     <form method="post" class="login-form">{% csrf_token %}<label for="id_username">Usuário</label>{{ form.username }}<label for="id_password">Senha</label>{{ form.password }}<input type="hidden" name="next" value="{{ next }}"><button type="submit" class="primary-button">Entrar</button></form>
+    <p class="login-links"><a href="{% url 'password_reset' %}">Esqueci minha senha</a><span aria-hidden="true">·</span><a href="{% url 'register' %}">Criar conta</a></p>
     <p class="login-footnote">Acesso protegido. Seus dados financeiros são privados.</p>
   </section>
 </main>
