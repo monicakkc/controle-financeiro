@@ -22,10 +22,11 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from django.utils import timezone
 
-from .forms import CardInvoicePaymentForm, CardPurchaseForm, CardTransactionForm, CategoryForm, ConversationEntryTextForm, CsvImportCategoryRuleForm, CsvImportMappingForm, CsvImportUploadForm, DebtForm, DebtPaymentForm, FinancialAccountForm, FinancialGoalForm, GoalContributionForm, FinancialMovementForm, MonthlyBudgetForm, MonthlyBudgetRecurrenceForm, PaymentCardForm, PrepaidCardEntryForm, ProfileEditForm, RegistrationForm
-from .models import CardInvoice, CardInvoiceAudit, CardInvoiceLine, CardInvoicePayment, CardInvoicePaymentAudit, CardPurchase, CardPurchaseAudit, CardTransaction, CardTransactionAudit, Category, CsvImportBatch, CsvImportCategoryRule, Debt, DebtAudit, DebtPayment, DebtPaymentAudit, FinancialAccount, FinancialGoal, GoalContribution, GoalContributionAudit, FinancialMovement, FinancialMovementAudit, MonthlyBudget, MonthlyBudgetRecurrence, PaymentCard, PrepaidCardEntry, PrepaidCardEntryAudit
+from .forms import CardInvoicePaymentForm, CardPurchaseForm, CardTransactionForm, CategoryForm, ConversationEntryTextForm, CsvImportCategoryRuleForm, CsvImportMappingForm, CsvImportUploadForm, DebtForm, DebtPaymentForm, FinancialAccountForm, FinancialGoalForm, GoalContributionForm, FinancialMovementForm, MonthlyBudgetForm, MonthlyBudgetRecurrenceForm, PaymentCardForm, PrepaidCardEntryForm, ProfileEditForm, RecurringMovementForm, RegistrationForm
+from .models import CardInvoice, CardInvoiceAudit, CardInvoiceLine, CardInvoicePayment, CardInvoicePaymentAudit, CardPurchase, CardPurchaseAudit, CardTransaction, CardTransactionAudit, Category, CsvImportBatch, CsvImportCategoryRule, Debt, DebtAudit, DebtPayment, DebtPaymentAudit, FinancialAccount, FinancialGoal, GoalContribution, GoalContributionAudit, FinancialMovement, FinancialMovementAudit, MonthlyBudget, MonthlyBudgetRecurrence, PaymentCard, PrepaidCardEntry, PrepaidCardEntryAudit, RecurringMovement, RecurringMovementAudit
 from .services import account_reconciliation, charts_snapshot, dashboard_snapshot, financial_report_snapshot, monthly_budget_snapshot, upcoming_obligations
 from .movement_filters import filter_movements
+from .recurring_services import generate_for_month, generate_next, next_competence, stop_recurring
 from .card_services import card_statement_snapshot, installment_schedule, invoice_dates, prepaid_card_balance
 from .debt_services import card_installment_debts, debt_estimate
 from .ofx import read_ofx as _read_ofx
@@ -1272,6 +1273,164 @@ def budget_recurrence_stop(request, recurrence_id):
     else:
         messages.info(request, "Essa recorrência já está encerrada.")
     return redirect("budget_recurrence_list")
+
+
+def recurring_snapshot(recurring):
+    return {
+        "description": recurring.description,
+        "type": recurring.get_movement_type_display(),
+        "amount": format(recurring.amount, "f"),
+        "account": recurring.account.name if recurring.account_id else None,
+        "destination_account": recurring.destination_account.name if recurring.destination_account_id else None,
+        "category": recurring.category.name if recurring.category_id else None,
+        "day_of_month": recurring.day_of_month,
+        "start_date": recurring.start_date.isoformat(),
+        "end_date": recurring.end_date.isoformat() if recurring.end_date else None,
+        "is_active": recurring.is_active,
+        "note": recurring.note,
+    }
+
+
+@login_required
+def recurring_list(request):
+    today = timezone.localdate()
+    year, month = _selected_period(request, today)
+    rules = RecurringMovement.objects.filter(user=request.user).select_related(
+        "account", "destination_account", "category"
+    )
+    rows = []
+    for rule in rules:
+        if not rule.is_active and rule.end_date and rule.end_date < today:
+            state = "Encerrada"
+        elif not rule.is_active:
+            state = "Pausada"
+        else:
+            state = "Ativa"
+        rows.append({
+            "rule": rule,
+            "state": state,
+            "next_date": next_competence(rule, today) if rule.is_active else None,
+            "generated_count": rule.generated_movements.count(),
+        })
+    month_labels = [
+        "janeiro", "fevereiro", "março", "abril", "maio", "junho",
+        "julho", "agosto", "setembro", "outubro", "novembro", "dezembro",
+    ]
+    return render(request, "dashboard/recurring_movements.html", {
+        "rows": rows,
+        "period_month": month,
+        "period_year": year,
+        "months": [(number, label.title()) for number, label in enumerate(month_labels, start=1)],
+        "years": range(today.year - 1, today.year + 3),
+    })
+
+
+@login_required
+def recurring_create(request):
+    form = RecurringMovementForm(request.POST or None, user=request.user)
+    if request.method == "POST" and form.is_valid():
+        with transaction.atomic():
+            recurring = form.save(commit=False)
+            recurring.user = request.user
+            recurring.save()
+            RecurringMovementAudit.objects.create(
+                user=request.user,
+                recurring=recurring,
+                action=RecurringMovementAudit.Action.CREATED,
+                after=recurring_snapshot(recurring),
+            )
+        messages.success(request, "Recorrência criada. Gere o próximo mês quando quiser criar a previsão.")
+        return redirect("recurring_list")
+    return render(request, "dashboard/recurring_movement_form.html", {"form": form, "editing": False})
+
+
+@login_required
+def recurring_edit(request, recurring_id):
+    recurring = get_object_or_404(RecurringMovement, user=request.user, pk=recurring_id)
+    form = RecurringMovementForm(request.POST or None, instance=recurring, user=request.user)
+    if request.method == "POST" and form.is_valid():
+        with transaction.atomic():
+            before = recurring_snapshot(recurring)
+            updated = form.save()
+            RecurringMovementAudit.objects.create(
+                user=request.user,
+                recurring=updated,
+                action=RecurringMovementAudit.Action.UPDATED,
+                before=before,
+                after=recurring_snapshot(updated),
+            )
+        messages.success(request, "Recorrência atualizada. Movimentos já gerados não são alterados.")
+        return redirect("recurring_list")
+    return render(request, "dashboard/recurring_movement_form.html", {"form": form, "editing": True, "recurring": recurring})
+
+
+@login_required
+@require_POST
+def recurring_toggle(request, recurring_id):
+    recurring = get_object_or_404(RecurringMovement, user=request.user, pk=recurring_id)
+    with transaction.atomic():
+        before = recurring_snapshot(recurring)
+        recurring.is_active = not recurring.is_active
+        recurring.save(update_fields=["is_active", "updated_at"])
+        RecurringMovementAudit.objects.create(
+            user=request.user,
+            recurring=recurring,
+            action=RecurringMovementAudit.Action.UPDATED,
+            before=before,
+            after=recurring_snapshot(recurring),
+        )
+    messages.success(request, "Recorrência reativada." if recurring.is_active else "Recorrência pausada.")
+    return redirect("recurring_list")
+
+
+@login_required
+@require_POST
+def recurring_stop(request, recurring_id):
+    recurring = get_object_or_404(RecurringMovement, user=request.user, pk=recurring_id)
+    with transaction.atomic():
+        before = recurring_snapshot(recurring)
+        stop_recurring(recurring, timezone.localdate())
+        RecurringMovementAudit.objects.create(
+            user=request.user,
+            recurring=recurring,
+            action=RecurringMovementAudit.Action.CANCELLED,
+            before=before,
+            after=recurring_snapshot(recurring),
+        )
+    messages.success(request, "Recorrência encerrada. Os movimentos já gerados foram preservados.")
+    return redirect("recurring_list")
+
+
+@login_required
+@require_POST
+def recurring_generate_next(request, recurring_id):
+    recurring = get_object_or_404(RecurringMovement, user=request.user, pk=recurring_id)
+    result = generate_next(recurring, timezone.localdate())
+    if result["created"]:
+        movement = result["created"][0]
+        messages.success(
+            request,
+            f"Previsão gerada para {movement.competence_date.strftime('%d/%m/%Y')}: {movement.description}.",
+        )
+    else:
+        reason = result["skipped"][0]["reason"] if result["skipped"] else "nada a gerar"
+        messages.info(request, f"Nenhuma previsão gerada ({reason}).")
+    return redirect("recurring_list")
+
+
+@login_required
+@require_POST
+def recurring_generate_month(request):
+    year, month = _selected_period(request, timezone.localdate())
+    result = generate_for_month(request.user, year, month)
+    created = len(result["created"])
+    skipped = len(result["skipped"])
+    messages.success(
+        request,
+        f"Geração de {month:02d}/{year}: {created} previsão(ões) criada(s), {skipped} ignorada(s).",
+    )
+    query = urlencode({"mes": month, "ano": year})
+    return redirect(f"{reverse('recurring_list')}?{query}")
 
 
 @login_required

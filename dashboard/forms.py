@@ -7,7 +7,7 @@ from django.utils import timezone
 from decimal import Decimal
 import unicodedata
 
-from .models import CardInvoice, CardInvoicePayment, CardPurchase, CardTransaction, Category, CsvImportBatch, CsvImportCategoryRule, Debt, DebtPayment, FinancialAccount, FinancialGoal, GoalContribution, FinancialMovement, MonthlyBudget, MonthlyBudgetRecurrence, PaymentCard, PrepaidCardEntry
+from .models import CardInvoice, CardInvoicePayment, CardPurchase, CardTransaction, Category, CsvImportBatch, CsvImportCategoryRule, Debt, DebtPayment, FinancialAccount, FinancialGoal, GoalContribution, FinancialMovement, MonthlyBudget, MonthlyBudgetRecurrence, PaymentCard, PrepaidCardEntry, RecurringMovement
 
 User = get_user_model()
 
@@ -49,6 +49,55 @@ class ProfileEditForm(forms.ModelForm):
     def clean_email(self):
         return _unique_email(self.cleaned_data["email"].strip().lower(), exclude_pk=self.instance.pk)
 
+
+
+class RecurringMovementForm(forms.ModelForm):
+    movement_type = forms.ChoiceField(
+        label="Tipo",
+        choices=[
+            (FinancialMovement.MovementType.INCOME, "Receita"),
+            (FinancialMovement.MovementType.EXPENSE, "Despesa"),
+            (FinancialMovement.MovementType.TRANSFER, "Transferência própria"),
+        ],
+    )
+
+    class Meta:
+        model = RecurringMovement
+        fields = (
+            "description",
+            "movement_type",
+            "amount",
+            "account",
+            "destination_account",
+            "category",
+            "day_of_month",
+            "start_date",
+            "end_date",
+            "note",
+        )
+        labels = {
+            "description": "Descrição",
+            "amount": "Valor",
+            "account": "Conta",
+            "destination_account": "Conta de destino (transferência)",
+            "category": "Categoria (não vale para transferência)",
+            "day_of_month": "Dia do mês",
+            "start_date": "Início",
+            "end_date": "Término (opcional)",
+            "note": "Observação",
+        }
+        widgets = {
+            "amount": forms.NumberInput(attrs={"step": "0.01", "inputmode": "decimal"}),
+            "day_of_month": forms.NumberInput(attrs={"min": "1", "max": "31", "step": "1", "inputmode": "numeric"}),
+            "start_date": forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
+            "end_date": forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
+        }
+
+    def __init__(self, *args, user, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["account"].queryset = FinancialAccount.objects.filter(user=user, is_active=True).order_by("name")
+        self.fields["destination_account"].queryset = FinancialAccount.objects.filter(user=user, is_active=True).order_by("name")
+        self.fields["category"].queryset = Category.objects.filter(user=user, is_active=True).order_by("kind", "name")
 
 
 class FinancialAccountForm(forms.ModelForm):

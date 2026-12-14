@@ -412,6 +412,8 @@ Sem `--force`. Se o banco for recriado, usar `DROP DATABASE`/`CREATE DATABASE` c
 - A previsão aparece no painel e no orçamento.
 - Testes cobrem os casos acima.
 
+> **Implementação local (2026-12-14):** modelo `RecurringMovement` com auditoria própria e migração `0020_recurring_movement` (inclui `recurring_movement` no movimento e restrição única por competência); geração idempotente em `dashboard/recurring_services.py` (dia ajustado ao fim do mês, respeito a início/término, dry-run); CRUD completo em `/recorrencias/` (criar, editar, pausar/reativar, encerrar, gerar próxima competência e gerar mês) com auditoria de todas as alterações; comando `generate_recurring_movements` (`--month`, `--dry-run`, `--username`) para cron, documentado em `docs/RECORRENCIAS.md`. Movimentos gerados são previstos/pendentes e aparecem em Pendências, na projeção do painel e nos gráficos. 10 testes novos; suíte local com 102 testes OK. **Validado na VM (2026-12-14):** 102 testes aprovados e conferência no navegador com regra temporária — gerar o mês criou 1 previsão, repetir ignorou a competência sem duplicar, a previsão apareceu em Pendências e o encerramento preservou o gerado.
+
 ### Fase 9 — Importação e lançamento por texto (P2)
 
 **Objetivo:** reduzir digitação e tornar a importação recuperável.

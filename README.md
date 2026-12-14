@@ -40,6 +40,10 @@ A lista é paginada, então continua rápida mesmo com anos de lançamentos. Tam
 
 Uma tela para responder “o que vence agora?”: movimentações previstas/pendentes e sem liquidação, faturas abertas, parcelas de dívidas, aportes de objetivos e importações aguardando revisão — além dos alertas de orçamento acima de 100% e de saldo projetado negativo. Cada item tem atalho para o registro de origem, e há uma tabela de conciliação por conta (saldo inicial + entradas − saídas = saldo final, com os itens pendentes destacados).
 
+## Recorrências
+
+Aluguel, salário e contas fixas cadastrados uma vez geram **movimentações previstas todo mês**, sem relançar manualmente. Dá para gerar a próxima previsão de um item ou de todas as recorrências de um mês, pausar e encerrar regras, e agendar a geração mensal por comando (detalhes em `docs/RECORRENCIAS.md`). Gerar duas vezes não duplica, e mexer na regra não reescreve meses já gerados.
+
 ## Contas e categorias
 
 **Contas** representam onde o dinheiro está: conta corrente, poupança, carteira, investimento. Cada uma tem saldo próprio, e você pode ativá-las ou desativá-las conforme a fase da vida.

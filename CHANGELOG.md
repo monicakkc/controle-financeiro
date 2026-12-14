@@ -1,5 +1,20 @@
 # Changelog
 
+## [Não publicado] — 2026-12-14 (Fase 8)
+
+### Adicionado
+
+- Modelo `RecurringMovement` (tipo, valor, conta, categoria, dia do mês, início, término, ativo e nota) com auditoria (`RecurringMovementAudit`) e migração `0020_recurring_movement`.
+- Geração **idempotente** de movimentações previstas em `dashboard/recurring_services.py`, com restrição única `(recorrência, competência)` no movimento gerado; meses já gerados nunca são reescritos.
+- CRUD em `/recorrencias/`: criar, editar, pausar/reativar, encerrar, gerar a próxima competência de um item e gerar todas as previsões de um mês.
+- Comando de gerenciamento `generate_recurring_movements` (`--month AAAA-MM`, `--dry-run`, `--username`) com log por usuário, para uso manual ou via cron — documentado em `docs/RECORRENCIAS.md`.
+- Testes em `dashboard/tests/test_recurring_movements.py` (10): fevereiro/dia 31, geração repetida, início/término, simulação, pausa, encerramento, comando, auditoria e isolamento.
+
+### Validação na VM (2026-12-14)
+
+- Suíte completa na VM: **102 testes aprovados** (migração 0020 aplicada no start do container).
+- Conferência no navegador com regra temporária de R$ 1,00: criação ativa com próxima geração em 15/12/2026; gerar o mês criou 1 previsão e a segunda geração ignorou a competência já gerada (sem duplicar); a previsão apareceu em Pendências como “Vence em até 7 dias”; encerrar preservou o movimento gerado.
+
 ## [Não publicado] — 2026-12-14 (Fase 7)
 
 ### Adicionado
