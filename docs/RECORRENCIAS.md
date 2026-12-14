@@ -39,8 +39,15 @@ docker compose exec web python manage.py generate_recurring_movements --username
 
 ## Agendamento mensal (cron na VM)
 
-No dia 1º de cada mês, às 06h, gerando as previsões do mês corrente e
-registrando a saída em log:
+O script `setup-recurring-cron.sh` instala o wrapper e a tarefa `/etc/cron.d/finapp-recurring` (dia 1º de cada mês, às 06h, com log em `/var/log/finapp-recurring.log`) e valida a instalação com `--dry-run`, sem gravar nada:
+
+```bash
+sudo bash /mnt/hgfs/setup-recurring-cron.sh
+# ou, ja copiado para /opt/finapp:
+sudo bash /opt/finapp/setup-recurring-cron.sh
+```
+
+Para a primeira geração real, rode manualmente `finapp-recurring-generate` (o agendamento mensal apenas repete esse comando). O equivalente manual, se preferir montar o crontab na mão:
 
 ```cron
 0 6 1 * * cd /opt/finapp && docker compose exec -T web python manage.py generate_recurring_movements >> /var/log/finapp-recorrencias.log 2>&1

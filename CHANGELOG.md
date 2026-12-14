@@ -1,5 +1,31 @@
 # Changelog
 
+## [Não publicado] — 2026-12-14 (Cron das recorrências e matriz mobile)
+
+### Adicionado
+
+- `setup-recurring-cron.sh`: instala wrapper e cron mensal (`/etc/cron.d/finapp-recurring`, dia 1º às 06:00, log em `/var/log/finapp-recurring.log`), validando a instalação com `--dry-run` pelo padrão dos scripts existentes.
+- `docs/MATRIZ_MOBILE.md`: mapa de breakpoints (560/680/900/1100), evidência medida a 650 px em 11 páginas (sem overflow, fonte mínima de 12 px, zero erros de console) e protocolo com snippet para completar as larguras exatas restantes (360–1.280 px) em navegador redimensionado/dispositivo real.
+
+## [Não publicado] — 2026-12-14 (Fase 9)
+
+### Adicionado
+
+- **OFX de fatura de cartão:** o parser aceita `<CCSTMTRS>` (antes era rejeitado); no mapeamento escolhe-se o cartão de destino e as compras viram movimentações do cartão, enquanto pagamentos/estornos da fatura são ignorados.
+- **Confiança das sugestões de categoria** na prévia de importação (Alta/Média/sem sugestão), com prioridade explícita: memória exata > memória similar (sobreposição de termos) > categoria padrão.
+- **Edição em lote** na revisão: aplicar uma categoria a todas as linhas válidas sem categoria (e limpar a aplicação), persistida como sobrescrita por linha.
+- **Desfazer lote** (`/importacoes/<id>/desfazer/`): cancela as movimentações e compras de cartão criadas pelo lote, com auditoria, e marca o lote como desfeito; compras em fatura fechada são preservadas e avisadas.
+- **Relatório do lote** (`/importacoes/<id>/relatorio/`, com download CSV): desfecho e motivo de cada linha (importada, duplicidade, pagamento de fatura, inválida, não selecionada).
+- **Duplicidade com tolerância:** além do vínculo por referência, valores iguais com mesma descrição em datas a até 2 dias são marcados como duplicidade provável (também contra compras já lançadas no cartão).
+- **Lançamento por texto:** confiança por campo e campos não reconhecidos na prévia; casos novos (`boleto`, `vencimento/vence dia N`, pix por verbos existentes); botão **Desfazer** do último lançamento no painel, cancelando com auditoria.
+- Testes em `dashboard/tests/test_import_improvements.py` (10) e OFX de cartão em `test_ofx.py`.
+
+### Validação na VM (2026-12-14)
+
+- Suíte completa na VM: **112 testes aprovados**.
+- Conferência no navegador com OFX de fatura de exemplo (2 compras + 1 pagamento): mapeamento com cartão de destino, categoria aplicada em lote a 2 linhas, importação criou somente as compras no cartão, relatório do lote com o desfecho por linha e **desfazer o lote** cancelando as compras com auditoria (lote “Desfeita”).
+- Lançamento por texto: “boleto … vencimento dia 20” gerou prévia planejada para 20/12/2026 com confiança Data=Média e Conta/Categoria=Baixa avisadas; confirmar criou a previsão, o painel mostrou o banner com **Desfazer** e o desfazer cancelou a movimentação preservando o histórico.
+
 ## [Não publicado] — 2026-12-14 (Fase 8)
 
 ### Adicionado

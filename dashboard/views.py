@@ -340,6 +340,9 @@ def _parse_conversation_entry(text, user):
             (realized_expense, FinancialMovement.MovementType.EXPENSE, False),
         ]
         matched = [item for item in intents if item[0]]
+        if not matched and re.search(r"\bboleto\b", normalized):
+            boleto_planned = bool(re.search(r"\b(vencimento|vence|para\s+pagar)\b", normalized))
+            matched = [(True, FinancialMovement.MovementType.EXPENSE, boleto_planned)]
         if len(matched) != 1:
             raise ValueError("Não identifiquei com segurança receita, despesa, transferência ou compra no cartão. Informe também o cartão em compras de crédito.")
         _, movement_type, is_planned = matched[0]
@@ -352,6 +355,7 @@ def _parse_conversation_entry(text, user):
     )
     date_match = date_pattern.search(original)
     today = timezone.localdate()
+    explicit_day_match = re.search(r"\b(?:vencimento|vence|vencendo|no\s+dia)(?:\s+dia)?\s+(\d{1,2})\b", normalized)
     if date_match:
         raw_date = date_match.group("ymd") or date_match.group("dmy")
         try:
@@ -367,6 +371,29 @@ def _parse_conversation_entry(text, user):
         except ValueError as exc:
             raise ValueError("Não consegui interpretar a data. Use DD/MM/AAAA, por exemplo 15/01/2027.") from exc
         without_date = original[:date_match.start()] + " " + original[date_match.end():]
+    elif explicit_day_match:
+        wanted_day = int(explicit_day_match.group(1))
+
+        def _clamped(year_value, month_value):
+            month_start = date(year_value, month_value, 1)
+            following = date(year_value + (month_value == 12), 1 if month_value == 12 else month_value + 1, 1)
+            last_day = (following - timedelta(days=1)).day
+            return date(year_value, month_value, min(wanted_day, last_day))
+
+        event_date = _clamped(today.year, today.month)
+        if is_planned and event_date <= today:
+            following = date(today.year + (today.month == 12), 1 if today.month == 12 else today.month + 1, 1)
+            event_date = _clamped(following.year, following.month)
+        elif not is_planned and event_date > today:
+            previous_last = date(today.year, today.month, 1) - timedelta(days=1)
+            event_date = _clamped(previous_last.year, previous_last.month)
+        without_date = re.sub(
+            r"\b(?:vencimento|vence|vencendo|no\s+dia)(?:\s+dia)?\s+\d{1,2}\b",
+            " ",
+            original,
+            count=1,
+            flags=re.IGNORECASE,
+        )
     elif re.search(r"\bamanha\b", normalized):
         event_date = today + timedelta(days=1)
         without_date = original
@@ -382,7 +409,7 @@ def _parse_conversation_entry(text, user):
     if not is_planned and event_date > today:
         raise ValueError("A data futura não combina com um lançamento realizado. Use ‘vou pagar’ ou ‘vou receber’ para uma previsão.")
     month_names = "janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro"
-    if is_planned and not date_match and re.search(rf"\b(?:em|no|na)\s+(?:{month_names})\b", normalized):
+    if is_planned and not date_match and not explicit_day_match and re.search(rf"\b(?:em|no|na)\s+(?:{month_names})\b", normalized):
         raise ValueError("Para uma previsão, informe também o dia, por exemplo 15/01/2027.")
 
     amount_source = re.sub(r"\b(?:em\s+)?\d{1,2}\s*(?:x|parcelas?)\b", " ", without_date, flags=re.IGNORECASE)
@@ -404,7 +431,16 @@ def _parse_conversation_entry(text, user):
     categories = list(Category.objects.filter(user=user, is_active=True, kind=category_kind).order_by("name"))
     matched_categories = [category for category in categories if _fold_import_text(category.name) in normalized]
     category = max(matched_categories, key=lambda item: len(item.name)) if matched_categories else None
-    date_was_inferred = not date_match and not re.search(r"\b(hoje|ontem|amanha)\b", normalized)
+    date_was_inferred = not date_match and not explicit_day_match and not re.search(r"\b(hoje|ontem|amanha)\b", normalized)
+    date_confidence = "Baixa" if date_was_inferred else ("Média" if explicit_day_match else "Alta")
+
+    def _missing_name(pattern):
+        match = re.search(pattern, normalized)
+        if not match:
+            return None
+        captured = re.split(r"\s+(?:em|hoje|ontem|amanha)\b", match.group(1).strip())[0].strip()
+        return captured or None
+
     initial = {
         "description": original[:240],
         "amount": amount,
@@ -426,8 +462,17 @@ def _parse_conversation_entry(text, user):
             "installment_count": int(installment_match.group("count")) if installment_match else 1,
             "status": CardPurchase.Status.PLANNED if is_planned else CardPurchase.Status.CONFIRMED,
         })
+        missing_card = _missing_name(r"cartao\s+([a-z0-9 ]+)") if not card else None
         return {"kind": kind, "initial": initial, "category": category, "account": None,
-                "destination_account": None, "card": card, "date_was_inferred": date_was_inferred}
+                "destination_account": None, "card": card, "date_was_inferred": date_was_inferred,
+                "confidence": {
+                    "Tipo": "Alta",
+                    "Data": date_confidence,
+                    "Valor": "Alta",
+                    "Cartão": "Alta" if card else "Baixa",
+                    "Categoria": "Alta" if category else "Baixa",
+                },
+                "unrecognized": [f"cartão “{missing_card}”"] if missing_card else []}
 
     accounts = list(FinancialAccount.objects.filter(user=user, is_active=True).order_by("name"))
     account = destination_account = None
@@ -454,8 +499,36 @@ def _parse_conversation_entry(text, user):
             "category": category.pk if category else None,
         })
     initial["status"] = FinancialMovement.Status.PLANNED if is_planned else FinancialMovement.Status.CONFIRMED
+    if kind == "transfer":
+        entity_confidence = {
+            "Conta de origem": "Alta" if account else "Baixa",
+            "Conta de destino": "Alta" if destination_account else "Baixa",
+        }
+    else:
+        entity_confidence = {"Conta": "Alta" if account else "Baixa"}
+    missing_account = _missing_name(r"conta\s+([a-z0-9 ]+)") if not account else None
+    missing_destination = (
+        _missing_name(r"para\s+(?:a\s+)?conta\s+([a-z0-9 ]+)")
+        if kind == "transfer" and not destination_account
+        else None
+    )
+    unrecognized = []
+    if missing_account:
+        unrecognized.append(f"conta “{missing_account}”")
+    if missing_destination:
+        unrecognized.append(f"conta de destino “{missing_destination}”")
+    confidence = {
+        "Tipo": "Alta",
+        "Data": date_confidence,
+        "Valor": "Alta",
+        **entity_confidence,
+    }
+    if kind != "transfer":
+        confidence["Categoria"] = "Alta" if category else "Baixa"
     return {"kind": kind, "initial": initial, "category": category, "account": account,
-            "destination_account": destination_account, "card": None, "date_was_inferred": date_was_inferred}
+            "destination_account": destination_account, "card": None, "date_was_inferred": date_was_inferred,
+            "confidence": confidence,
+            "unrecognized": unrecognized}
 
 
 def _looks_like_card_invoice_payment(description, card_names=()):
@@ -517,6 +590,14 @@ def _parse_import_amount(value):
     return amount
 
 
+def _batch_is_card_import(batch):
+    return bool(
+        batch.file_format == CsvImportBatch.FileFormat.OFX
+        and batch.rows
+        and batch.rows[0].get("_kind") == "credit_card"
+    )
+
+
 def _preview_csv_batch(batch):
     mapping = batch.mapping
     category = None
@@ -526,11 +607,31 @@ def _preview_csv_batch(batch):
     card_names = list(PaymentCard.objects.filter(
         user=batch.user, card_type=PaymentCard.CardType.CREDIT
     ).values_list("name", flat=True))
+    rule_objects = list(
+        CsvImportCategoryRule.objects.filter(user=batch.user).select_related("category", "category__parent")
+    )
     rules = {
         (rule.kind, rule.description_key): rule.category
-        for rule in CsvImportCategoryRule.objects.filter(user=batch.user).select_related("category", "category__parent")
+        for rule in rule_objects
         if rule.category.is_active
     }
+    rules_by_kind = {}
+    for rule in rule_objects:
+        if rule.category.is_active:
+            rules_by_kind.setdefault(rule.kind, []).append((rule.description_key, rule.category))
+    is_card_import = bool(
+        batch.file_format == CsvImportBatch.FileFormat.OFX
+        and batch.rows
+        and batch.rows[0].get("_kind") == "credit_card"
+    )
+    target_card = None
+    if is_card_import and mapping.get("target_card_id"):
+        target_card = PaymentCard.objects.filter(
+            user=batch.user,
+            pk=mapping["target_card_id"],
+            is_active=True,
+            card_type=PaymentCard.CardType.CREDIT,
+        ).first()
     categories = list(Category.objects.filter(user=batch.user, is_active=True).select_related("parent").order_by("kind", "parent__name", "name"))
     for index, raw_row in enumerate(batch.rows):
         try:
@@ -561,8 +662,51 @@ def _preview_csv_batch(batch):
             if category and category.kind != category_kind:
                 raise ValueError("categoria padrão não corresponde ao tipo desta linha")
             rule_key = _category_rule_key(description)
+            # Prioridade explícita: memória exata > memória similar > categoria padrão do mapeamento.
             learned_category = rules.get((category_kind, rule_key))
-            category_for_row = learned_category or (category if category and category.kind == category_kind else None)
+            category_for_row = None
+            confidence = 0
+            confidence_label = "Sem sugestão"
+            suggestion_source = ""
+            if learned_category is not None:
+                category_for_row = learned_category
+                confidence = 100
+                confidence_label = "Alta"
+                suggestion_source = "memória"
+            else:
+                row_tokens = set(rule_key.split())
+                best_similar = None
+                best_score = 0.0
+                if row_tokens:
+                    for candidate_key, candidate_category in rules_by_kind.get(category_kind, []):
+                        candidate_tokens = set(candidate_key.split())
+                        if not candidate_tokens:
+                            continue
+                        score = len(row_tokens & candidate_tokens) / len(row_tokens | candidate_tokens)
+                        if score > best_score:
+                            best_score = score
+                            best_similar = candidate_category
+                if best_similar is not None and best_score >= 0.5:
+                    category_for_row = best_similar
+                    confidence = round(best_score * 100)
+                    confidence_label = "Alta" if confidence >= 80 else "Média"
+                    suggestion_source = "memória (similar)"
+                elif category and category.kind == category_kind:
+                    category_for_row = category
+                    confidence = 50
+                    confidence_label = "Média"
+                    suggestion_source = "padrão"
+            override_id = (mapping.get("category_overrides") or {}).get(str(index))
+            if override_id:
+                override_category = next(
+                    (item for item in categories if str(item.pk) == str(override_id) and item.kind == category_kind),
+                    None,
+                )
+                if override_category is not None:
+                    category_for_row = override_category
+                    confidence = 100
+                    confidence_label = "Alta"
+                    suggestion_source = "aplicação em lote"
             category_options = [item for item in categories if item.kind == category_kind]
             reference_column = mapping.get("reference_column")
             external_id = (raw_row.get(reference_column, "") or "").strip() if reference_column else ""
@@ -587,7 +731,11 @@ def _preview_csv_batch(batch):
                 "category": category_for_row,
                 "category_options": category_options,
                 "category_rule_key": rule_key,
-                "category_source": "memória" if learned_category else ("padrão" if category_for_row else ""),
+                "category_source": suggestion_source,
+                "confidence": confidence,
+                "confidence_label": confidence_label,
+                "is_card_import": is_card_import,
+                "is_card_payment": bool(is_card_import and signed_amount > 0),
                 "category_kind": category_kind,
                 "error": "",
                 "possible_card_payment": movement_type == FinancialMovement.MovementType.EXPENSE
@@ -609,15 +757,26 @@ def _preview_csv_batch(batch):
         existing_rows_query = FinancialMovement.objects.filter(
             user=batch.user,
             account=batch.account,
-            competence_date__gte=min(dates),
-            competence_date__lte=max(dates),
+            competence_date__gte=min(dates) - timedelta(days=2),
+            competence_date__lte=max(dates) + timedelta(days=2),
             movement_type__in=[FinancialMovement.MovementType.INCOME, FinancialMovement.MovementType.EXPENSE],
         ).exclude(external_source=CSV_IMPORT_SOURCE)
-        existing_rows = existing_rows_query.values("competence_date", "movement_type", "amount", "description", "normalized_description")
-        existing_keys = set()
-        for item in existing_rows:
+        existing_rows = []
+        for item in existing_rows_query.values("competence_date", "movement_type", "amount", "description", "normalized_description"):
             desc_key = _normalize_import_description(item["normalized_description"] or item["description"])
-            existing_keys.add((item["competence_date"], item["movement_type"], item["amount"], desc_key))
+            existing_rows.append((item["competence_date"], item["movement_type"], item["amount"], desc_key))
+        existing_card_transactions = []
+        if is_card_import and target_card is not None:
+            existing_card_transactions = [
+                (item["purchase_date"], item["amount"], _normalize_import_description(item["description"]))
+                for item in CardTransaction.objects.filter(
+                    user=batch.user,
+                    card=target_card,
+                    purchase_date__gte=min(dates) - timedelta(days=2),
+                    purchase_date__lte=max(dates) + timedelta(days=2),
+                    amount__in=[row["amount"] for row in valid_rows],
+                ).exclude(status=CardTransaction.Status.CANCELLED).values("purchase_date", "amount", "description")
+            ]
         existing_card_payments = list(CardInvoicePayment.objects.filter(
             user=batch.user,
             account=batch.account,
@@ -629,7 +788,25 @@ def _preview_csv_batch(batch):
         ).select_related("invoice__card"))
         seen_refs = set()
         for row in valid_rows:
-            duplicate_key = (row["date"], row["movement_type"], row["amount"], row["normalized_description"])
+            tolerant_match = next(
+                (
+                    item_date for item_date, item_type, item_amount, item_desc in existing_rows
+                    if item_type == row["movement_type"]
+                    and item_amount == row["amount"]
+                    and item_desc == row["normalized_description"]
+                    and abs((item_date - row["date"]).days) <= 2
+                ),
+                None,
+            )
+            card_match_date = next(
+                (
+                    item_date for item_date, item_amount, item_desc in existing_card_transactions
+                    if item_amount == row["amount"]
+                    and item_desc == row["normalized_description"]
+                    and abs((item_date - row["date"]).days) <= 2
+                ),
+                None,
+            )
             matching_invoice_payment = next((payment for payment in existing_card_payments
                 if payment.paid_date == row["date"]
                 and payment.amount == row["amount"]
@@ -637,12 +814,23 @@ def _preview_csv_batch(batch):
             row["duplicate"] = (
                 row["external_reference"] in existing_refs
                 or row["legacy_reference"] in existing_refs
-                or duplicate_key in existing_keys
+                or tolerant_match is not None
+                or card_match_date is not None
                 or row["external_reference"] in seen_refs
                 or matching_invoice_payment is not None
             )
             if matching_invoice_payment is not None:
                 row["duplicate_reason"] = "Pagamento de fatura de cartão já registrado nesta conta."
+            elif card_match_date is not None:
+                row["duplicate_reason"] = (
+                    f"Compra provável já registrada no cartão em {card_match_date.strftime('%d/%m/%Y')} "
+                    "(tolerância de 2 dias)."
+                )
+            elif tolerant_match is not None:
+                row["duplicate_reason"] = (
+                    f"Movimentação provável já registrada em {tolerant_match.strftime('%d/%m/%Y')} "
+                    "(tolerância de 2 dias)."
+                )
             elif row["duplicate"]:
                 row["duplicate_reason"] = "Movimentação já registrada ou repetida no arquivo."
             seen_refs.add(row["external_reference"])
@@ -727,6 +915,22 @@ def dashboard(request):
         year, month = today.year, today.month
     context = dashboard_snapshot(request.user, year, month, today)
     context["conversation_form"] = ConversationEntryTextForm()
+    last_action = None
+    raw_last_action = request.session.get("conversation_last_action")
+    if raw_last_action:
+        if raw_last_action.get("kind") == "movement":
+            movement = FinancialMovement.objects.filter(
+                user=request.user, pk=raw_last_action.get("movement_id", "")
+            ).first()
+            if movement is not None:
+                last_action = {"description": movement.description, "kind_label": "Movimentação"}
+        elif raw_last_action.get("kind") == "card_purchase":
+            purchase = CardPurchase.objects.filter(
+                user=request.user, pk=raw_last_action.get("purchase_id", "")
+            ).first()
+            if purchase is not None:
+                last_action = {"description": purchase.description, "kind_label": "Compra no cartão"}
+    context["last_conversation_action"] = last_action
     return render(request, "dashboard/home.html", context)
 
 
@@ -1770,7 +1974,7 @@ def csv_import_map(request, batch_id):
     batch = get_object_or_404(CsvImportBatch.objects.select_related("account"), user=request.user, pk=batch_id)
     form = CsvImportMappingForm(request.POST or None, user=request.user, batch=batch, initial=batch.mapping or None)
     if request.method == "POST":
-        if batch.status == CsvImportBatch.Status.IMPORTED:
+        if batch.status in {CsvImportBatch.Status.IMPORTED, CsvImportBatch.Status.UNDONE}:
             messages.error(request, "Este lote já foi importado e não pode ser alterado.")
             return redirect("csv_import_map", batch_id=batch.pk)
         if form.is_valid():
@@ -1778,12 +1982,18 @@ def csv_import_map(request, batch_id):
             batch.status = CsvImportBatch.Status.MAPPED
             batch.save(update_fields=["mapping", "status"])
             return redirect("csv_import_map", batch_id=batch.pk)
-    preview = _preview_csv_batch(batch) if batch.mapping and batch.status in {CsvImportBatch.Status.MAPPED, CsvImportBatch.Status.IMPORTED} else None
+    preview = _preview_csv_batch(batch) if batch.mapping and batch.status in {CsvImportBatch.Status.MAPPED, CsvImportBatch.Status.IMPORTED, CsvImportBatch.Status.UNDONE} else None
+    target_card = None
+    if _batch_is_card_import(batch) and batch.mapping.get("target_card_id"):
+        target_card = PaymentCard.objects.filter(user=request.user, pk=batch.mapping["target_card_id"]).first()
     return render(request, "dashboard/csv_import_map.html", {
         "batch": batch,
         "form": form,
         "preview": preview,
-        "is_imported": batch.status == CsvImportBatch.Status.IMPORTED,
+        "is_imported": batch.status in {CsvImportBatch.Status.IMPORTED, CsvImportBatch.Status.UNDONE},
+        "is_card_import": _batch_is_card_import(batch),
+        "target_card": target_card,
+        "bulk_categories": Category.objects.filter(user=request.user, is_active=True).order_by("kind", "name"),
         "category_rule_count": CsvImportCategoryRule.objects.filter(user=request.user).count(),
     })
 
@@ -1805,7 +2015,23 @@ def csv_import_commit(request, batch_id):
             status=CsvImportBatch.Status.MAPPED,
         )
         preview = _preview_csv_batch(batch)
-        eligible = {row["index"]: row for row in preview if row["valid"] and not row["duplicate"]}
+        is_card_import = _batch_is_card_import(batch)
+        target_card = None
+        if is_card_import:
+            target_card = PaymentCard.objects.filter(
+                user=request.user,
+                pk=batch.mapping.get("target_card_id", ""),
+                is_active=True,
+                card_type=PaymentCard.CardType.CREDIT,
+            ).first()
+            if target_card is None:
+                messages.error(request, "Selecione o cartão de destino para importar este extrato de fatura.")
+                return redirect("csv_import_map", batch_id=batch.pk)
+        eligible = {
+            row["index"]: row
+            for row in preview
+            if row["valid"] and not row["duplicate"] and (not is_card_import or row["movement_type"] == FinancialMovement.MovementType.EXPENSE)
+        }
         if not selected.intersection(eligible):
             messages.error(request, "Selecione ao menos uma linha válida e sem duplicidade para importar.")
             return redirect("csv_import_map", batch_id=batch.pk)
@@ -1825,11 +2051,39 @@ def csv_import_commit(request, batch_id):
                 if category is None:
                     messages.error(request, "Uma categoria selecionada não é válida para esta linha. Nenhuma linha foi importada.")
                     return redirect("csv_import_map", batch_id=batch.pk)
+            if is_card_import and category is None:
+                messages.error(request, "As linhas de fatura de cartão precisam de categoria. Nenhuma linha foi importada.")
+                return redirect("csv_import_map", batch_id=batch.pk)
             row["selected_category"] = category
 
         imported_count = 0
+        imported_indexes = set()
+        imported_refs = []
+        imported_card_ids = []
         for index in sorted(selected.intersection(eligible)):
             row = eligible[index]
+            if is_card_import:
+                transaction_item = CardTransaction.objects.create(
+                    user=request.user,
+                    card=target_card,
+                    category=row["selected_category"],
+                    description=row["description"],
+                    amount=row["amount"],
+                    purchase_date=row["date"],
+                    installment_number=1,
+                    installment_count=1,
+                    status=CardTransaction.Status.CONFIRMED if row["date"] <= timezone.localdate() else CardTransaction.Status.PLANNED,
+                )
+                CardTransactionAudit.objects.create(
+                    user=request.user,
+                    transaction=transaction_item,
+                    action=CardTransactionAudit.Action.CREATED,
+                    after=card_transaction_snapshot(transaction_item),
+                )
+                imported_card_ids.append(str(transaction_item.pk))
+                imported_indexes.add(index)
+                imported_count += 1
+                continue
             movement, created = FinancialMovement.objects.get_or_create(
                 user=request.user,
                 external_source=CSV_IMPORT_SOURCE,
@@ -1856,10 +2110,12 @@ def csv_import_commit(request, batch_id):
                     action=FinancialMovementAudit.Action.CREATED,
                     after=movement_snapshot(movement),
                 )
+                imported_refs.append(row["external_reference"])
+                imported_indexes.add(index)
                 imported_count += 1
 
         learned = {}
-        for index in sorted(selected.intersection(eligible)):
+        for index in sorted(imported_indexes):
             row = eligible[index]
             key = (row["category_kind"], row["category_rule_key"])
             learned.setdefault(key, set()).add(str(row["selected_category"].pk) if row.get("selected_category") else "")
@@ -1881,14 +2137,213 @@ def csv_import_commit(request, batch_id):
                     rule.save(update_fields=["category", "use_count", "last_used_at", "updated_at"])
             else:
                 CsvImportCategoryRule.objects.filter(user=request.user, kind=kind, description_key=description_key).delete()
+        outcomes = {}
+        for row in preview:
+            index = row["index"]
+            if index in imported_indexes:
+                selected_category = row.get("selected_category")
+                outcomes[str(index)] = {
+                    "outcome": "importada",
+                    "reason": "",
+                    "category": selected_category.name if selected_category else "",
+                }
+            elif not row["valid"]:
+                outcomes[str(index)] = {"outcome": "ignorada", "reason": row["error"]}
+            elif row["duplicate"]:
+                outcomes[str(index)] = {"outcome": "ignorada", "reason": row.get("duplicate_reason") or "duplicidade"}
+            elif is_card_import and row["movement_type"] != FinancialMovement.MovementType.EXPENSE:
+                outcomes[str(index)] = {"outcome": "ignorada", "reason": "pagamento ou estorno da fatura"}
+            elif index not in selected:
+                outcomes[str(index)] = {"outcome": "ignorada", "reason": "não selecionada"}
+            else:
+                outcomes[str(index)] = {"outcome": "ignorada", "reason": "já importada anteriormente"}
+        new_mapping = dict(batch.mapping)
+        new_mapping.update({
+            "outcomes": outcomes,
+            "imported_external_references": imported_refs,
+            "imported_card_transaction_ids": imported_card_ids,
+            "report_generated_at": timezone.now().isoformat(),
+        })
+        batch.mapping = new_mapping
         batch.status = CsvImportBatch.Status.IMPORTED
         batch.imported_count = imported_count
         batch.duplicate_count = sum(1 for row in preview if row["valid"] and row["duplicate"])
         batch.skipped_count = batch.row_count - imported_count
         batch.imported_at = timezone.now()
-        batch.save(update_fields=["status", "imported_count", "duplicate_count", "skipped_count", "imported_at"])
-    messages.success(request, f"Importação concluída: {imported_count} movimentação(ões) criada(s); linhas não selecionadas, inválidas ou duplicadas foram ignoradas.")
+        batch.save(update_fields=["mapping", "status", "imported_count", "duplicate_count", "skipped_count", "imported_at"])
+    if is_card_import:
+        messages.success(request, f"Importação concluída: {imported_count} compra(s) de cartão criada(s); linhas não selecionadas, inválidas ou duplicadas foram ignoradas.")
+    else:
+        messages.success(request, f"Importação concluída: {imported_count} movimentação(ões) criada(s); linhas não selecionadas, inválidas ou duplicadas foram ignoradas.")
     return redirect("csv_import_list")
+
+
+@login_required
+@require_POST
+def csv_import_bulk_category(request, batch_id):
+    batch = get_object_or_404(CsvImportBatch, user=request.user, pk=batch_id)
+    if batch.status != CsvImportBatch.Status.MAPPED:
+        messages.error(request, "Somente lotes mapeados podem receber edição em lote.")
+        return redirect("csv_import_map", batch_id=batch.pk)
+    mapping = dict(batch.mapping or {})
+    if request.POST.get("action") == "clear":
+        mapping["category_overrides"] = {}
+        batch.mapping = mapping
+        batch.save(update_fields=["mapping"])
+        messages.success(request, "Aplicações de categoria em lote removidas.")
+        return redirect("csv_import_map", batch_id=batch.pk)
+    category = Category.objects.filter(
+        user=request.user, is_active=True, pk=request.POST.get("bulk_category", "")
+    ).first()
+    if category is None:
+        messages.error(request, "Selecione uma categoria válida para aplicar em lote.")
+        return redirect("csv_import_map", batch_id=batch.pk)
+    preview = _preview_csv_batch(batch)
+    overrides = dict(mapping.get("category_overrides") or {})
+    applied = 0
+    for row in preview:
+        if row["valid"] and not row["duplicate"] and row.get("category") is None and category.kind == row["category_kind"]:
+            overrides[str(row["index"])] = str(category.pk)
+            applied += 1
+    mapping["category_overrides"] = overrides
+    batch.mapping = mapping
+    batch.save(update_fields=["mapping"])
+    messages.success(request, f"Categoria aplicada em lote a {applied} linha(s) sem categoria.")
+    return redirect("csv_import_map", batch_id=batch.pk)
+
+
+@login_required
+@require_POST
+def csv_import_undo(request, batch_id):
+    with transaction.atomic():
+        batch = get_object_or_404(
+            CsvImportBatch.objects.select_for_update(),
+            user=request.user,
+            pk=batch_id,
+        )
+        if batch.status != CsvImportBatch.Status.IMPORTED:
+            messages.error(request, "Somente um lote importado pode ser desfeito.")
+            return redirect("csv_import_list")
+        mapping = dict(batch.mapping or {})
+        refs = mapping.get("imported_external_references") or []
+        card_ids = mapping.get("imported_card_transaction_ids") or []
+        if not refs and not card_ids:
+            messages.error(request, "Este lote foi importado antes do recurso de desfazer e não guarda as referências das linhas.")
+            return redirect("csv_import_map", batch_id=batch.pk)
+
+        cancelled_movements = 0
+        movements = FinancialMovement.objects.filter(
+            user=request.user,
+            external_source=CSV_IMPORT_SOURCE,
+            external_reference__in=refs,
+        ).exclude(status=FinancialMovement.Status.CANCELLED).select_for_update()
+        for movement in movements:
+            before = movement_snapshot(movement)
+            movement.status = FinancialMovement.Status.CANCELLED
+            movement.save(update_fields=["status", "updated_at"])
+            FinancialMovementAudit.objects.create(
+                user=request.user,
+                movement=movement,
+                action=FinancialMovementAudit.Action.UPDATED,
+                before=before,
+                after=movement_snapshot(movement),
+            )
+            cancelled_movements += 1
+
+        cancelled_cards = 0
+        locked_cards = 0
+        for card_id in card_ids:
+            transaction_item = CardTransaction.objects.filter(user=request.user, pk=card_id).first()
+            if transaction_item is None or transaction_item.status == CardTransaction.Status.CANCELLED:
+                continue
+            if CardInvoice.objects.filter(
+                user=request.user,
+                card=transaction_item.card,
+                is_cancelled=False,
+                period_start__lte=transaction_item.purchase_date,
+                closing_date__gte=transaction_item.purchase_date,
+            ).exists():
+                locked_cards += 1
+                continue
+            before = card_transaction_snapshot(transaction_item)
+            transaction_item.status = CardTransaction.Status.CANCELLED
+            transaction_item.save(update_fields=["status", "updated_at"])
+            CardTransactionAudit.objects.create(
+                user=request.user,
+                transaction=transaction_item,
+                action=CardTransactionAudit.Action.CANCELLED,
+                before=before,
+                after=card_transaction_snapshot(transaction_item),
+            )
+            cancelled_cards += 1
+
+        mapping["undone_at"] = timezone.now().isoformat()
+        mapping["undone_movements"] = cancelled_movements
+        mapping["undone_card_transactions"] = cancelled_cards
+        batch.mapping = mapping
+        batch.status = CsvImportBatch.Status.UNDONE
+        batch.save(update_fields=["mapping", "status"])
+    detail = f"{cancelled_movements} movimentação(ões) e {cancelled_cards} compra(s) de cartão canceladas com auditoria."
+    if locked_cards:
+        detail += f" {locked_cards} compra(s) em fatura fechada não puderam ser canceladas."
+    messages.success(request, f"Importação desfeita: {detail}")
+    return redirect("csv_import_list")
+
+
+@login_required
+def csv_import_report(request, batch_id):
+    batch = get_object_or_404(CsvImportBatch, user=request.user, pk=batch_id)
+    outcomes = (batch.mapping or {}).get("outcomes") or {}
+    if not outcomes:
+        messages.info(request, "O relatório fica disponível após a importação do lote.")
+        return redirect("csv_import_map", batch_id=batch.pk)
+    preview = _preview_csv_batch(batch)
+    rows = []
+    for row in preview:
+        outcome = outcomes.get(str(row["index"]), {})
+        if row["valid"]:
+            rows.append({
+                "date": row["date"],
+                "description": row["description"],
+                "amount": row["amount"],
+                "category": outcome.get("category") or (row["category"].name if row.get("category") else "Sem categoria"),
+                "outcome": outcome.get("outcome", ""),
+                "reason": outcome.get("reason", ""),
+            })
+        else:
+            rows.append({
+                "date": None,
+                "description": row.get("raw_preview", ""),
+                "amount": None,
+                "category": "",
+                "outcome": outcome.get("outcome", "ignorada"),
+                "reason": outcome.get("reason") or row["error"],
+            })
+    if request.GET.get("format") == "csv":
+        from .templatetags.formatting import brl
+
+        response = HttpResponse(content_type="text/csv; charset=utf-8")
+        response["Content-Disposition"] = f'attachment; filename="relatorio-importacao-{batch.pk}.csv"'
+        response.write("\ufeff")
+        writer = csv.writer(response, delimiter=";")
+        writer.writerow(["Arquivo", batch.file_name])
+        writer.writerow(["Situação", batch.get_status_display()])
+        writer.writerow(["Importadas", batch.imported_count])
+        writer.writerow(["Duplicadas detectadas", batch.duplicate_count])
+        writer.writerow(["Ignoradas", batch.skipped_count])
+        writer.writerow([])
+        writer.writerow(["Data", "Descrição", "Valor", "Categoria", "Resultado", "Motivo"])
+        for row in rows:
+            writer.writerow([
+                row["date"].strftime("%d/%m/%Y") if row["date"] else "",
+                row["description"],
+                brl(row["amount"]) if row["amount"] is not None else "",
+                row["category"],
+                row["outcome"],
+                row["reason"],
+            ])
+        return response
+    return render(request, "dashboard/csv_import_report.html", {"batch": batch, "rows": rows})
 
 
 @login_required
@@ -2551,6 +3006,11 @@ def conversation_entry(request):
                         action=CardPurchaseAudit.Action.CREATED,
                         after=card_purchase_snapshot(purchase),
                     )
+                request.session["conversation_last_action"] = {
+                    "kind": "card_purchase",
+                    "purchase_id": str(purchase.pk),
+                    "description": purchase.description,
+                }
                 messages.success(request, "Compra no cartão registrada; parcelas e previsões foram criadas sem lançar uma despesa bancária duplicada.")
                 return redirect("card_transaction_list")
             with transaction.atomic():
@@ -2561,7 +3021,12 @@ def conversation_entry(request):
                     action=FinancialMovementAudit.Action.CREATED,
                     after=movement_snapshot(movement),
                 )
-            messages.success(request, "Transferência própria registrada." if movement.movement_type == FinancialMovement.MovementType.TRANSFER else "Lançamento por IA confirmado e registrado no histórico.")
+            request.session["conversation_last_action"] = {
+                "kind": "movement",
+                "movement_id": str(movement.pk),
+                "description": movement.description,
+            }
+            messages.success(request, "Transferência própria registrada." if movement.movement_type == FinancialMovement.MovementType.TRANSFER else "Lançamento por texto confirmado e registrado no histórico.")
             return redirect("movement_list")
         return render(request, "dashboard/conversation_entry.html", {
             "preview": True,
@@ -2598,15 +3063,89 @@ def conversation_entry(request):
                     hints.append("Selecione uma categoria de despesa para a compra.")
             if parsed["date_was_inferred"]:
                 hints.append("A frase não indicou data; preenchi hoje. Confira ou ajuste antes de salvar.")
+            for name in parsed.get("unrecognized", []):
+                hints.append(f"Não reconheci {name}. Confira ou selecione manualmente.")
+            confidence_rows = [
+                {"label": label, "level": level}
+                for label, level in parsed.get("confidence", {}).items()
+            ]
+            low_fields = [item["label"] for item in confidence_rows if item["level"] == "Baixa"]
+            if low_fields:
+                hints.append("Confiança baixa em: " + ", ".join(low_fields) + ". Confira antes de salvar.")
             form = CardPurchaseForm(user=request.user, initial=parsed["initial"]) if entry_kind == "card_purchase" else FinancialMovementForm(user=request.user, initial=parsed["initial"])
             return render(request, "dashboard/conversation_entry.html", {
                 "preview": True,
                 "original_text": original_text,
                 "form": form,
                 "hints": hints,
+                "confidence": confidence_rows,
                 "entry_kind": entry_kind,
             })
     return render(request, "dashboard/conversation_entry.html", {"text_form": text_form})
+
+
+@login_required
+@require_POST
+def conversation_undo(request):
+    data = request.session.pop("conversation_last_action", None)
+    if not data:
+        messages.info(request, "Não há lançamento por texto recente para desfazer.")
+        return redirect("dashboard")
+    if data.get("kind") == "card_purchase":
+        purchase = CardPurchase.objects.filter(user=request.user, pk=data.get("purchase_id", "")).first()
+        if purchase is None:
+            messages.info(request, "O lançamento já não existe para ser desfeito.")
+            return redirect("dashboard")
+        if _purchase_plan_is_locked(purchase):
+            request.session["conversation_last_action"] = data
+            messages.error(request, "Esta compra tem parcelas em fatura fechada e não pode ser desfeita por aqui.")
+            return redirect("dashboard")
+        with transaction.atomic():
+            before = card_purchase_snapshot(purchase)
+            rows = list(purchase.installments.select_for_update().exclude(status=CardTransaction.Status.CANCELLED))
+            purchase.status = CardPurchase.Status.CANCELLED
+            purchase.save(update_fields=["status", "updated_at"])
+            for row in rows:
+                row_before = card_transaction_snapshot(row)
+                row.status = CardTransaction.Status.CANCELLED
+                row.save(update_fields=["status", "updated_at"])
+                CardTransactionAudit.objects.create(
+                    user=request.user,
+                    transaction=row,
+                    action=CardTransactionAudit.Action.CANCELLED,
+                    before=row_before,
+                    after=card_transaction_snapshot(row),
+                )
+            CardPurchaseAudit.objects.create(
+                user=request.user,
+                purchase=purchase,
+                action=CardPurchaseAudit.Action.CANCELLED,
+                before=before,
+                after=card_purchase_snapshot(purchase),
+            )
+        messages.success(request, "Último lançamento por texto desfeito: compra cancelada com auditoria.")
+        query = urlencode({"mes": purchase.purchase_date.month, "ano": purchase.purchase_date.year})
+        return redirect(f"{reverse('card_transaction_list')}?{query}")
+
+    movement = FinancialMovement.objects.filter(
+        user=request.user, pk=data.get("movement_id", "")
+    ).exclude(status=FinancialMovement.Status.CANCELLED).first()
+    if movement is None:
+        messages.info(request, "O lançamento já não existe ou já foi cancelado.")
+        return redirect("dashboard")
+    with transaction.atomic():
+        before = movement_snapshot(movement)
+        movement.status = FinancialMovement.Status.CANCELLED
+        movement.save(update_fields=["status", "updated_at"])
+        FinancialMovementAudit.objects.create(
+            user=request.user,
+            movement=movement,
+            action=FinancialMovementAudit.Action.UPDATED,
+            before=before,
+            after=movement_snapshot(movement),
+        )
+    messages.success(request, "Último lançamento por texto desfeito: movimentação cancelada com auditoria.")
+    return redirect("movement_list")
 
 
 @login_required

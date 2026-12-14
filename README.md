@@ -77,15 +77,15 @@ Cada compra guarda seu próprio histórico de alterações, igual às movimenta�
 
 ## Importar extrato
 
-Em vez de digitar linha por linha, você envia o arquivo do banco (CSV ou OFX) e o sistema:
+Em vez de digitar linha por linha, você envia o arquivo do banco (CSV ou OFX, inclusive **fatura de cartão em OFX**) e o sistema:
 
 1. lê o arquivo e mostra as colunas encontradas;
 2. deixa você indicar o que é data, valor, descrição e tipo;
-3. sugere a categoria de cada lançamento;
-4. evita duplicar o que já foi importado;
-5. mostra uma prévia para revisão antes de confirmar.
+3. sugere a categoria de cada lançamento, com o **nível de confiança** da sugestão;
+4. evita duplicar o que já foi importado (inclusive valores iguais em datas próximas);
+5. mostra uma prévia para revisão antes de confirmar, com edição de categoria em lote.
 
-Com o uso, ele aprende: as **regras de memória** guardam a categoria que você escolheu para cada descrição, e a próxima importação já vem classificada.
+Com o uso, ele aprende: as **regras de memória** guardam a categoria que você escolheu para cada descrição, têm prioridade sobre a categoria padrão e a próxima importação já vem classificada. Depois de importar, dá para ver o **relatório do lote** (o que entrou e por que o resto foi ignorado) e **desfazer a importação**, cancelando os registros criados com auditoria.
 
 ## Objetivos
 

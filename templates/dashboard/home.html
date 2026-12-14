@@ -33,6 +33,9 @@
       </form>
     </section>
 
+    {% if last_conversation_action %}
+    <section class="panel" style="margin-bottom:16px"><div class="panel-heading"><div><h2>Último lançamento por texto</h2><p>{{ last_conversation_action.kind_label }}: {{ last_conversation_action.description }}</p></div><form method="post" action="{% url 'conversation_undo' %}">{% csrf_token %}<button class="secondary-link danger-action" type="submit">Desfazer</button></form></div></section>
+    {% endif %}
     <section class="summary-grid dashboard-summary-grid" aria-label="Resumo financeiro">
       <article class="summary-card"><div class="card-heading"><span>Receitas realizadas</span><span class="card-symbol green">↗</span></div><strong>R$ {{ income|brl }}</strong><span class="card-foot">Por competência · {{ period_label }}</span></article>
       <article class="summary-card"><div class="card-heading"><span>Despesas líquidas</span><span class="card-symbol burgundy">↘</span></div><strong>R$ {{ expenses|brl }}</strong><span class="card-foot">Inclui compras de cartão realizadas · {{ period_label }}</span></article>
