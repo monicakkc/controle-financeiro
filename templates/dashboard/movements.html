@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load formatting %}
 {% block title %}Movimentações · Organização Financeira{% endblock %}
 {% block body %}
 <div class="app-shell">
@@ -6,9 +7,33 @@
   <main class="main-content">
     <header class="topbar"><span class="eyebrow">SEU ESPAÇO FINANCEIRO</span><div class="user-chip"><span class="avatar">{{ request.user.username|first|upper }}</span><span>{{ request.user.username }}</span></div></header>
     <section class="welcome-row"><div><p class="eyebrow accent">REGISTROS</p><h1>Movimentações</h1><p class="welcome-copy">Receitas, despesas e transferências entre suas contas.</p></div><a class="primary-link" href="{% url 'movement_create' %}">＋ Nova movimentação</a></section>
+
+    <details class="movement-filters"{% if has_active_filters %} open{% endif %}>
+      <summary>Buscar e filtrar{% if has_active_filters %} · filtros ativos{% endif %}</summary>
+      <form method="get" class="filter-grid" role="search" aria-label="Filtrar movimentações">
+        <div class="filter-field filter-search"><label for="{{ filter_form.q.id_for_label }}">{{ filter_form.q.label }}</label>{{ filter_form.q }}</div>
+        <div class="filter-field"><label for="{{ filter_form.tipo.id_for_label }}">{{ filter_form.tipo.label }}</label>{{ filter_form.tipo }}</div>
+        <div class="filter-field"><label for="{{ filter_form.conta.id_for_label }}">{{ filter_form.conta.label }}</label>{{ filter_form.conta }}</div>
+        <div class="filter-field"><label for="{{ filter_form.categoria.id_for_label }}">{{ filter_form.categoria.label }}</label>{{ filter_form.categoria }}</div>
+        <div class="filter-field"><label for="{{ filter_form.situacao.id_for_label }}">{{ filter_form.situacao.label }}</label>{{ filter_form.situacao }}</div>
+        <div class="filter-field"><label for="{{ filter_form.origem.id_for_label }}">{{ filter_form.origem.label }}</label>{{ filter_form.origem }}</div>
+        <div class="filter-field"><label for="{{ filter_form.de.id_for_label }}">{{ filter_form.de.label }}</label>{{ filter_form.de }}</div>
+        <div class="filter-field"><label for="{{ filter_form.ate.id_for_label }}">{{ filter_form.ate.label }}</label>{{ filter_form.ate }}</div>
+        <div class="filter-actions"><button class="primary-link" type="submit">Filtrar</button><a class="secondary-link" href="{% url 'movement_list' %}">Limpar</a></div>
+      </form>
+      {% if filter_form.errors %}<div class="form-error">{% for field in filter_form %}{% for error in field.errors %}<div>{{ field.label }}: {{ error }}</div>{% endfor %}{% endfor %}</div>{% endif %}
+    </details>
+
+    <section class="summary-grid budget-summary" aria-label="Resumo do filtro">
+      <article class="summary-card"><div class="card-heading"><span>Resultados</span><span class="card-symbol burgundy">↕</span></div><strong>{{ result_count }}</strong><span class="card-foot">movimentações no filtro</span></article>
+      <article class="summary-card"><div class="card-heading"><span>Entradas</span><span class="card-symbol green">＋</span></div><strong>R$ {{ result_entries|brl }}</strong><span class="card-foot">Receitas e estornos</span></article>
+      <article class="summary-card"><div class="card-heading"><span>Saídas</span><span class="card-symbol honey">−</span></div><strong>R$ {{ result_expenses|brl }}</strong><span class="card-foot">Despesas</span></article>
+      <article class="summary-card"><div class="card-heading"><span>Transferências</span><span class="card-symbol burgundy">⇄</span></div><strong>R$ {{ result_transfers|brl }}</strong><span class="card-foot">Entre contas próprias</span></article>
+    </section>
+
     <section class="panel table-panel">
       {% if movements %}
-      <div class="table-scroll"><table><thead><tr><th>Data</th><th>Descrição</th><th>Tipo</th><th>Conta</th><th>Estado</th><th class="numeric">Valor</th><th>Ações</th></tr></thead><tbody>
+      <div class="table-scroll"><table><caption class="sr-only">Movimentações</caption><thead><tr><th scope="col">Data</th><th scope="col">Descrição</th><th scope="col">Tipo</th><th scope="col">Conta</th><th scope="col">Estado</th><th scope="col" class="numeric">Valor</th><th scope="col">Ações</th></tr></thead><tbody>
       {% for movement in movements %}
       <tr>
         <td>{{ movement.competence_date|date:"d/m/Y" }}</td>
@@ -16,7 +41,7 @@
         <td>{{ movement.get_movement_type_display }}</td>
         <td>{% if movement.movement_type == "transfer" %}{{ movement.account.name }} → {{ movement.destination_account.name }}{% elif movement.account %}{{ movement.account.name }}{% else %}—{% endif %}</td>
         <td><span class="status-pill status-{{ movement.status }}">{{ movement.get_status_display }}</span></td>
-        <td class="numeric">R$ {{ movement.amount|floatformat:2 }}</td>
+        <td class="numeric">R$ {{ movement.amount|brl }}</td>
         <td>
           <div class="row-actions">
             <a href="{% url 'movement_history' movement.id %}">Histórico</a>
@@ -37,15 +62,17 @@
       </tr>
       {% endfor %}
       </tbody></table></div>
+      {% elif has_active_filters %}<div class="empty-state"><span class="empty-state-icon">⌕</span><strong>Nenhum resultado para estes filtros</strong><p>Ajuste a busca ou remova algum filtro para ver mais movimentações.</p><a class="secondary-link" href="{% url 'movement_list' %}">Limpar filtros</a></div>
       {% else %}<div class="empty-state"><span class="empty-state-icon">↕</span><strong>Nenhuma movimentação registrada</strong><p>Cadastre uma receita, despesa ou transferência para começar seu histórico.</p><a class="primary-link" href="{% url 'movement_create' %}">Registrar movimentação</a></div>{% endif %}
       {% if page_obj and page_obj.paginator.num_pages > 1 %}
-      <div class="pagination" style="margin-top:16px;display:flex;justify-content:center;gap:6px;font-size:11px;">
-        {% if page_obj.has_previous %}<a href="?page={{ page_obj.previous_page_number }}" class="text-link">← Anterior</a>{% endif %}
+      <div class="pagination" style="margin-top:16px;display:flex;justify-content:center;gap:6px;font-size:12px;">
+        {% if page_obj.has_previous %}<a href="?{% if querystring %}{{ querystring }}&{% endif %}page={{ page_obj.previous_page_number }}" class="text-link">← Anterior</a>{% endif %}
         <span class="text-link" style="color:var(--muted);">Página {{ page_obj.number }} de {{ page_obj.paginator.num_pages }}</span>
-        {% if page_obj.has_next %}<a href="?page={{ page_obj.next_page_number }}" class="text-link">Próxima →</a>{% endif %}
+        {% if page_obj.has_next %}<a href="?{% if querystring %}{{ querystring }}&{% endif %}page={{ page_obj.next_page_number }}" class="text-link">Próxima →</a>{% endif %}
       </div>
       {% endif %}
     </section>
+    <p class="budget-footnote">Ajustes de saldo aparecem na lista quando filtrados pelo tipo, mas não entram nas somas de entradas, saídas ou transferências. A busca considera a descrição, o texto original e a descrição normalizada.</p>
   </main>
 </div>
 {% endblock %}

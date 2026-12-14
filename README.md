@@ -17,7 +17,7 @@ A tela inicial funciona como um resumo do seu momento financeiro:
 
 Dá para navegar entre meses e comparar o que foi planejado com o que realmente aconteceu.
 
-## Lançar por IA
+## Lançar por texto
 
 Você escreve (ou dita) do jeito que fala — por exemplo, *"mercado 87,50 no débito ontem"* — e o sistema monta uma **prévia do lançamento** com valor, data, tipo e categoria sugerida.
 
@@ -33,7 +33,7 @@ O coração do sistema: cada entrada e saída de dinheiro, com:
 - histórico de alterações, para saber o que mudou e quando;
 - cancelamento sem apagar o registro — o histórico financeiro continua confiável.
 
-A lista é paginada, então continua rápida mesmo com anos de lançamentos.
+A lista é paginada, então continua rápida mesmo com anos de lançamentos. Também há busca por texto e filtros por tipo, conta, categoria, situação, origem e período, com os totais do filtro já calculados.
 
 ## Contas e categorias
 
@@ -129,7 +129,7 @@ O banco de dados é copiado e **criptografado** automaticamente **todos os dias*
 2. Cadastre suas **contas** (onde o dinheiro está).
 3. Revise as **categorias** e ajuste às suas.
 4. Monte o **orçamento** do mês.
-5. Comece a lançar: pelo formulário, pelo **Lançar por IA** ou importando o extrato do banco.
+5. Comece a lançar: pelo formulário, pelo **Lançar por texto** ou importando o extrato do banco.
 
 Não há dados de exemplo: o sistema começa vazio e mostra apenas o que você registrar.
 

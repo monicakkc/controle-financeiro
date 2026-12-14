@@ -1,0 +1,293 @@
+/* Fase 5 — legibilidade, contraste AA e acessibilidade.
+   Carregado por último em base.html para prevalecer sobre app.css,
+   forms.css e history.css sem reescrever as folhas minificadas. */
+
+:root {
+  --muted: #6e686e;
+}
+
+/* Escala tipográfica: conteúdo em 14 px, auxiliares a partir de 12 px. */
+.brand-subtitle,
+.nav-label,
+.eyebrow,
+.card-foot,
+.period-tag,
+.setup-count,
+.step-state,
+.page-footer,
+.login-footnote,
+.login-form label,
+.form-error,
+.panel-heading p,
+.setup-list li small,
+.card-heading,
+.privacy-note,
+.ai-capture-heading p:last-child,
+.voice-status,
+.ai-capture-privacy,
+.account-balance-row small,
+.panel-note,
+.month-result span,
+.panel-note,
+.text-link,
+.secondary-button,
+.data-warning strong,
+.data-warning span,
+.data-warning small,
+.warning-record-list li > span,
+.warning-record-list li > a,
+th,
+.status-pill,
+.form-field label,
+.form-field small,
+.field-error,
+.errorlist,
+.period-filter label,
+.budget-footnote,
+.nav-sublink,
+.invoice-items li,
+.trend-legend,
+.trend-label,
+.trend-values,
+.category-report-heading,
+.category-report-heading strong,
+.table-scroll td small,
+.history-heading time,
+.history-list details,
+.row-actions a,
+.row-actions button,
+.row-action-link,
+.row-action-button,
+.empty-state p,
+.filter-field label,
+.movement-filters > summary,
+.flash-message {
+  font-size: 12px;
+}
+
+td,
+.form-summary {
+  font-size: 14px;
+}
+
+.form-field input,
+.form-field select,
+.form-field textarea,
+.login-form input:not([type="hidden"]),
+.period-filter select,
+.filter-field input,
+.filter-field select,
+.table-scroll td select,
+.month-picker select {
+  font-size: 14px;
+}
+
+.step-number {
+  font-size: 12px;
+}
+
+@media (max-width: 900px) {
+  .topbar .eyebrow,
+  .card-foot,
+  .panel-heading p,
+  .step-state,
+  .trend-values,
+  .trend-legend,
+  .row-actions a,
+  .text-action {
+    font-size: 12px;
+  }
+
+  table.responsive-cards tbody td::before {
+    font-size: 12px;
+  }
+}
+
+/* Contrastes AA (4,5:1) para textos principais e auxiliares. */
+.eyebrow,
+.card-foot,
+.panel-heading p,
+.period-tag,
+.setup-count,
+.step-state,
+.page-footer,
+.login-footnote,
+.brand-subtitle,
+.nav-label,
+.nav-link.muted,
+.logout-button,
+.ai-capture-privacy,
+.account-balance-row small,
+.panel-note,
+.setup-list li small,
+.form-field small,
+.table-scroll td small,
+.history-heading time,
+.budget-footnote,
+.invoice-items span,
+.nav-sublink,
+.movement-filters > summary::after {
+  color: #6f6a70;
+}
+
+.welcome-copy,
+.login-intro,
+.voice-status {
+  color: #6c666c;
+}
+
+.card-heading,
+.month-result span,
+.trend-legend,
+.trend-label,
+.trend-values,
+.form-field label,
+.period-filter label,
+.filter-field label,
+td,
+.history-list details {
+  color: #666066;
+}
+
+.nav-link,
+.month-picker select,
+.invoice-items,
+.category-report-heading {
+  color: #5f595f;
+}
+
+.privacy-note {
+  color: #6a646a;
+}
+
+.empty-state p {
+  color: #716b70;
+}
+
+th {
+  color: #6f6a6e;
+}
+
+.status-pill {
+  color: #666066;
+}
+
+.status-confirmed,
+.status-reconciled {
+  color: #476850;
+}
+
+.status-planned {
+  color: #85621f;
+}
+
+.status-pending {
+  color: #7d5a33;
+}
+
+.status-cancelled {
+  color: #8a4353;
+}
+
+.green {
+  color: #4f6f58;
+}
+
+.honey {
+  color: #8f6118;
+}
+
+.navy {
+  color: #475f74;
+}
+
+.field-error,
+.errorlist {
+  color: #8f2f3f;
+}
+
+.form-error {
+  color: #7d2a38;
+}
+
+.danger-action {
+  color: #8a3547;
+}
+
+.data-warning span {
+  color: #6e5a33;
+}
+
+.warning-record-list li > span,
+.data-warning small {
+  color: #75603e;
+}
+
+.history-list dt,
+table.responsive-cards tbody td::before {
+  color: #6f6a6e;
+}
+
+/* Foco visível e link de salto. */
+:focus-visible {
+  outline: 3px solid #a33c55;
+  outline-offset: 2px;
+}
+
+main[tabindex="-1"]:focus {
+  outline: none;
+}
+
+.skip-link {
+  position: absolute;
+  left: 12px;
+  top: -52px;
+  z-index: 30;
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: var(--wine-dark);
+  color: #fff;
+  font-size: 14px;
+  text-decoration: none;
+}
+
+.skip-link:focus {
+  top: 12px;
+}
+
+/* Resumo de erros acessível dos formulários. */
+.form-summary ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+.form-summary a {
+  color: inherit;
+}
+
+/* Proteção contra rolagem horizontal em telas estreitas. */
+html,
+body {
+  max-width: 100%;
+}
+
+.main-content,
+.panel,
+.table-panel,
+.summary-grid,
+.form-grid,
+.table-scroll {
+  min-width: 0;
+}
+
+@media (max-width: 560px) {
+  .summary-grid,
+  .dashboard-summary-grid,
+  .report-summary-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .report-summary-grid .summary-card:last-child {
+    grid-column: auto;
+  }
+}

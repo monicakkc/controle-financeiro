@@ -1,5 +1,29 @@
 # Changelog
 
+## [Não publicado] — 2026-12-14 (Fases 4 e 5)
+
+### Adicionado
+
+- Busca e filtros em movimentações (`q`, `tipo`, `conta`, `categoria`, `situacao`, `origem`, `de`/`ate`) em `dashboard/movement_filters.py`, com validação, preservação na paginação e painel recolhível no mobile.
+- Totais do filtro (quantidade, entradas, saídas e transferências) e estado vazio específico quando nenhum resultado corresponde aos filtros.
+- Filtro `brl` para moeda (`3.500,00`) e `date_br` para datas ISO (`dd/mm/aaaa`) em `dashboard/templatetags/formatting.py`, com testes em `dashboard/tests/test_formatting.py`.
+- Resumo de erros no topo dos formulários (`templates/partials/form_errors.html`), com links para os campos destacados.
+
+### Alterado
+
+- Todos os valores monetários dos templates passaram a usar `|brl`; `floatformat` ficou apenas no percentual de juros em dívidas.
+- Folha `static/css/accessibility.css`: escala mínima de 12 px (conteúdo e tabelas em 14 px), contrastes AA nos textos auxiliares, foco visível, link “Pular para o conteúdo”, `aria-current` no menu, `scope="col"` e legendas acessíveis nas tabelas.
+- O recurso foi renomeado de “Lançar por IA” para **“Lançar por texto”** no menu, no painel, na tela de lançamento, no README e nos documentos; o texto explica que a interpretação é local e baseada em regras.
+- O histórico da fatura exibe valores e datas no padrão brasileiro.
+
+### Validação local e na VM (2026-12-14)
+
+- `py_compile` aprovado nos módulos novos e alterados.
+- Os 45 templates foram compilados pelo motor do Django sem erros.
+- Nenhum `|floatformat:2` restante nos templates e nenhuma ocorrência de “Lançar por IA” nas telas.
+- Na VM: suíte completa com 60 testes aprovados; conferência no navegador com valores em milhar (`R$ 11.408,26`), filtros de movimentações preservando `tipo` na URL, histórico da fatura com `R$ 1,00` e datas brasileiras, menor fonte computada de 12 px e Lighthouse com acessibilidade 100.
+- A matriz exata de larguras mobile (360–1.280 px) ficou como pendência menor: a ferramenta de navegador não emula dispositivos e o `X-Frame-Options: DENY` impede medir via iframe; a viewport de 650 px foi verificada sem rolagem horizontal.
+
 ## [Não publicado] — 2026-12-14 (Fase 3)
 
 ### Adicionado

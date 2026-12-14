@@ -1,11 +1,12 @@
 {% extends "base.html" %}
+{% load formatting %}
 {% block title %}Histórico · Organização Financeira{% endblock %}
 {% block body %}
 <div class="app-shell">
   {% include "partials/sidebar.html" %}
   <main class="main-content">
     <header class="topbar"><span class="eyebrow">SEU ESPAÇO FINANCEIRO</span><div class="user-chip"><span class="avatar">{{ request.user.username|first|upper }}</span><span>{{ request.user.username }}</span></div></header>
-    <section class="welcome-row"><div><p class="eyebrow accent">RASTREABILIDADE</p><h1>Histórico da movimentação</h1><p class="welcome-copy">{{ movement.description }} · R$ {{ movement.amount|floatformat:2 }}</p></div><a class="secondary-link" href="{% url 'movement_list' %}">Voltar às movimentações</a></section>
+    <section class="welcome-row"><div><p class="eyebrow accent">RASTREABILIDADE</p><h1>Histórico da movimentação</h1><p class="welcome-copy">{{ movement.description }} · R$ {{ movement.amount|brl }}</p></div><a class="secondary-link" href="{% url 'movement_list' %}">Voltar às movimentações</a></section>
     <section class="panel history-panel">
       {% if entries %}<ol class="history-list">{% for entry in entries %}<li><div class="history-heading"><strong>{{ entry.get_action_display }}</strong><time>{{ entry.created_at|date:"d/m/Y H:i" }}</time></div>
         {% if entry.before %}<details><summary>Ver estado anterior</summary><dl>{% for key, value in entry.before.items %}<div><dt>{{ key }}</dt><dd>{{ value|default:"—" }}</dd></div>{% endfor %}</dl></details>{% endif %}

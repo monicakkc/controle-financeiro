@@ -6,13 +6,17 @@ O sistema já tem uma base funcional acima da média: modelo financeiro explíci
 
 O maior risco atual **não é falta de funcionalidade**: é a **recuperação de desastre**. O `restore-db.sh` importa o dump sem selecionar o banco e usa `--force`, o que pode terminar com código 0 sem restaurar os dados e deixar a aplicação parada. Esse é o primeiro item a corrigir.
 
-> **Status em 2026-12-14:** Fases 0, 1, 2 e 3 implementadas e validadas na VM. O `restore-db.sh` foi reescrito, o backup passou a ser diário por cron, o timer systemd foi desativado, o admin ficou desativado por padrão, o login ganhou limite compartilhado entre workers e as faturas passaram a ter auditoria. Nada foi enviado ao GitHub.
+> **Status em 2026-12-14:** Fases 0, 1, 2 e 3 implementadas e validadas na VM; Fases 4 e 5 implementadas e validadas na VM (suíte com 60 testes e conferência no navegador), pendentes de commit local. O `restore-db.sh` foi reescrito, o backup passou a ser diário por cron, o timer systemd foi desativado, o admin ficou desativado por padrão, o login ganhou limite compartilhado entre workers e as faturas passaram a ter auditoria. Nada foi enviado ao GitHub.
 >
 > **Evidências da Fase 1:** tag `v1.0-homologada-2026-12-13`; `bash -n` aprovado nos seis scripts; `restore-db.sh --verify-only` validado com o backup `finapp-mysql-20261214T010427Z.sql.gz.age` (35 tabelas, 35 movimentações lidas, banco ativo intacto); 27 testes aprovados na VM; `last-status` com `success`; timer `not-found`; aplicação `HTTP/2 200` com HSTS.
 >
 > **Evidências da Fase 2:** `/admin/` retorna 404 com `ENABLE_ADMIN=false`; admin somente leitura e restrito a superusuário quando habilitado; limitador cobre `/entrar/` e `/admin/login/` com contador no MySQL; tela `/senha/` disponível; 42 testes aprovados na VM; teste manual com dois workers bloqueou a 6ª tentativa (`200` nas 5 primeiras e `429` na 6ª). Detalhes em `docs/SEGURANCA_ACESSO.md`.
 >
 > **Evidências da Fase 3:** migração `0019_cardinvoice_audit` aplicada na VM; teste de ponta a ponta no navegador com cartão temporário registrou os cinco eventos (fatura **Fechada** e **Anulada**; pagamento **Registrado**, **Alterado** de 11/12 para 12/12 e **Cancelado**), cada um com `before`/`after`; a lista exibiu o link **Histórico** também na fatura anulada; pagar fatura anulada retornou `404`; saldo da conta voltou ao valor original após o cancelamento do pagamento; dados temporários limpos (compra cancelada e cartão desativado).
+>
+> **Implementação local das Fases 4 e 5 (2026-12-14):** busca e filtros de movimentações (`q`, `tipo`, `conta`, `categoria`, `situacao`, `origem`, `de`/`ate`) em `dashboard/movement_filters.py`, com totais do filtro, paginação preservando os parâmetros e testes em `dashboard/tests/test_movement_filters.py`; filtro `brl` (e `date_br`) em `dashboard/templatetags/formatting.py` aplicado a todos os valores monetários dos templates, folha `static/css/accessibility.css` com escala mínima de 12 px, conteúdo em 14 px, contrastes AA, foco visível e proteção contra rolagem horizontal, link “Pular para o conteúdo”, `aria-current` no menu, `scope="col"` e `<caption class="sr-only">` nas tabelas, resumo de erros `partials/form_errors.html` nos formulários e renomeação para **Lançar por texto**. Validação local: 45/45 templates compilados pelo motor do Django.
+>
+> **Evidências das Fases 4 e 5 na VM (2026-12-14):** suíte completa com **60 testes OK** (após corrigir 4 asserções dos testes novos); no navegador, home exibiu “Lançar por texto” e valores como `R$ 11.408,26`; a lista de movimentações abriu com o filtro `tipo=expense` aplicado, totais do filtro, `caption`/`scope` e `aria-current`, sem erros de console; o histórico da fatura do teste da Fase 3 mostrou `R$ 1,00` e datas `dd/mm/aaaa`; menor fonte computada de **12 px** nas páginas verificadas, sem rolagem horizontal na viewport de 650 px; **Lighthouse: acessibilidade 100 e boas práticas 100**. A matriz exata de larguras (360–1.280 px) não pôde ser emulada pela ferramenta de navegador disponível (`X-Frame-Options: DENY` impede iframe same-origin e não há emulação de dispositivo), ficando a conferência visual em dispositivo real como pendência menor.
 
 Depois dele, a ordem recomendada é:
 
@@ -322,6 +326,8 @@ Sem `--force`. Se o banco for recriado, usar `DROP DATABASE`/`CREATE DATABASE` c
 - Contraste AA nos textos principais.
 - Nenhuma rolagem horizontal nas larguras testadas.
 - Nome do recurso consistente e honesto.
+
+> **Implementação local (2026-12-14):** filtro `brl`/`date_br` criado e aplicado a todos os valores monetários (percentual de juros mantido com `floatformat:4`); `accessibility.css` eleva textos auxiliares para no mínimo 12 px e conteúdo/tabelas para 14 px, escurece a paleta para contraste AA, adiciona foco visível com `outline`, link de salto, `aria-current`, `scope="col"`/`caption` nas tabelas e resumo de erros nos formulários. “Lançar por IA” virou **“Lançar por texto”** em menu, painel, tela, README e docs, com texto explicando a interpretação local por regras. A matriz exata de larguras foi tentada no navegador da VM (360–1.280 px), mas a ferramenta disponível não emula dispositivo e o `X-Frame-Options: DENY` impede o método via iframe; a viewport de 650 px foi verificada sem rolagem horizontal e o Lighthouse marcou acessibilidade 100. A conferência em dispositivo real fica como pendência menor.
 
 ### Fase 6 — Contas a pagar, alertas e conciliação (P1)
 

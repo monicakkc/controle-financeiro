@@ -131,7 +131,8 @@ class CardInvoiceAuditTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Histórico da fatura")
         self.assertContains(response, "Fechada")
-        self.assertContains(response, "R$ 120.00")
+        self.assertContains(response, "R$ 120,00")
+        self.assertContains(response, invoice.due_date.strftime("%d/%m/%Y"))
 
         self.client.force_login(self.other_user)
         response = self.client.get(reverse("card_invoice_history", args=[invoice.pk]))

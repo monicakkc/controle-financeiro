@@ -1,8 +1,8 @@
-# Lançar por IA: texto e voz
+# Lançar por texto: texto e voz
 
 ## Primeiro recorte
 
-O atalho **Lançar por IA** fica no topo da Visão do mês. Ele aceita receitas e despesas, transferências entre contas próprias e compras no cartão de crédito, por texto ou voz. As regras de interpretação rodam na aplicação local; não há chamada a uma API externa de IA. O sistema abre uma prévia editável; somente o botão **Confirmar e salvar** grava os dados.
+O atalho **Lançar por texto** fica no topo da Visão do mês. Ele aceita receitas e despesas, transferências entre contas próprias e compras no cartão de crédito, por texto ou voz. As regras de interpretação rodam na aplicação local; não há chamada a uma API externa de IA. O sistema abre uma prévia editável; somente o botão **Confirmar e salvar** grava os dados.
 
 O ditado usa o reconhecimento local do navegador em português (`pt-BR`) quando disponível. O aplicativo exige `processLocally`; não usa reconhecimento online como alternativa. Se necessário, a pessoa pode solicitar pelo botão a instalação do pacote de idioma no próprio navegador. O navegador pode pedir permissão para acessar o microfone. Quando o dispositivo não oferece reconhecimento local em português, o ditado fica desativado e o lançamento por texto continua disponível.
 

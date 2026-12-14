@@ -8,7 +8,7 @@
     <section class="welcome-row"><div><p class="eyebrow accent">CADASTROS</p><h1>Categorias</h1><p class="welcome-copy">Organize receitas e despesas em categorias e subcategorias.</p></div><a class="primary-link" href="{% url 'category_create' %}">＋ Nova categoria</a></section>
     <section class="panel table-panel">
       {% if categories %}
-      <div class="table-scroll"><table><thead><tr><th>Categoria</th><th>Tipo</th><th>Categoria superior</th><th>Situação</th><th>Ações</th></tr></thead><tbody>
+      <div class="table-scroll"><table><caption class="sr-only">Categorias</caption><thead><tr><th scope="col">Categoria</th><th scope="col">Tipo</th><th scope="col">Categoria superior</th><th scope="col">Situação</th><th scope="col">Ações</th></tr></thead><tbody>
       {% for category in categories %}<tr><td class="table-primary">{{ category.name }}</td><td>{{ category.get_kind_display }}</td><td>{{ category.parent.name|default:"—" }}</td><td>{% if category.is_active %}Ativa{% else %}Inativa{% endif %}</td><td><div class="row-actions">{% if category.is_active %}<a href="{% url 'category_edit' category.id %}">Editar</a>{% endif %}<form method="post" action="{% url 'category_toggle' category.id %}">{% csrf_token %}<button type="submit">{% if category.is_active %}Desativar{% else %}Reativar{% endif %}</button></form></div></td></tr>{% endfor %}
       </tbody></table></div>
       {% else %}<div class="empty-state"><span class="empty-state-icon">◇</span><strong>Nenhuma categoria cadastrada</strong><p>Use categorias para comparar o orçamento com as movimentações.</p><a class="primary-link" href="{% url 'category_create' %}">Criar primeira categoria</a></div>{% endif %}

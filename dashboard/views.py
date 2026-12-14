@@ -22,6 +22,7 @@ from django.utils import timezone
 from .forms import CardInvoicePaymentForm, CardPurchaseForm, CardTransactionForm, CategoryForm, ConversationEntryTextForm, CsvImportCategoryRuleForm, CsvImportMappingForm, CsvImportUploadForm, DebtForm, DebtPaymentForm, FinancialAccountForm, FinancialGoalForm, GoalContributionForm, FinancialMovementForm, MonthlyBudgetForm, MonthlyBudgetRecurrenceForm, PaymentCardForm, PrepaidCardEntryForm
 from .models import CardInvoice, CardInvoiceAudit, CardInvoiceLine, CardInvoicePayment, CardInvoicePaymentAudit, CardPurchase, CardPurchaseAudit, CardTransaction, CardTransactionAudit, Category, CsvImportBatch, CsvImportCategoryRule, Debt, DebtAudit, DebtPayment, DebtPaymentAudit, FinancialAccount, FinancialGoal, GoalContribution, GoalContributionAudit, FinancialMovement, FinancialMovementAudit, MonthlyBudget, MonthlyBudgetRecurrence, PaymentCard, PrepaidCardEntry, PrepaidCardEntryAudit
 from .services import dashboard_snapshot, financial_report_snapshot, monthly_budget_snapshot
+from .movement_filters import filter_movements
 from .card_services import card_statement_snapshot, installment_schedule, invoice_dates, prepaid_card_balance
 from .debt_services import card_installment_debts, debt_estimate
 from .ofx import read_ofx as _read_ofx
@@ -2190,17 +2191,28 @@ def card_invoice_history(request, invoice_id):
 def movement_list(request):
     from django.core.paginator import Paginator
 
-    movements = FinancialMovement.objects.filter(user=request.user).select_related(
-        "account",
-        "category",
-        "destination_account",
-        "debt_payment",
-        "goal_contribution",
-    ).order_by("-competence_date", "-created_at")
+    filter_form, movements, totals, filters_applied = filter_movements(request.user, request.GET)
     paginator = Paginator(movements, 50)
     page_number = request.GET.get("page")
     page_obj = paginator.get_page(page_number)
-    return render(request, "dashboard/movements.html", {"movements": page_obj.object_list, "page_obj": page_obj})
+
+    params = request.GET.copy()
+    params.pop("page", None)
+    querystring = params.urlencode()
+    has_active_filters = any(value for key, value in request.GET.items() if key != "page" and value)
+
+    return render(request, "dashboard/movements.html", {
+        "movements": page_obj.object_list,
+        "page_obj": page_obj,
+        "filter_form": filter_form,
+        "filters_applied": filters_applied,
+        "has_active_filters": has_active_filters,
+        "querystring": querystring,
+        "result_count": totals["count"],
+        "result_entries": totals["entries"],
+        "result_expenses": totals["expenses"],
+        "result_transfers": totals["transfers"],
+    })
 
 
 @login_required
