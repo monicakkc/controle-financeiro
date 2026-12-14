@@ -15,6 +15,11 @@ User = get_user_model()
 ZERO = Decimal("0.00")
 
 
+def _brl_value(value):
+    """Formata Decimal como moeda pt-BR (milhar com ponto, vírgula decimal)."""
+    return f"R$ {value:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
 def _open_card_usage(user, card, exclude_purchase_plan_pk=None, exclude_transaction_pk=None):
     """Compras confirmadas do cartão ainda não cobertas por pagamento de fatura."""
     transactions = CardTransaction.objects.filter(
@@ -492,8 +497,8 @@ class CardTransactionForm(forms.ModelForm):
             if usage + amount > card.credit_limit:
                 self.add_error(
                     "amount",
-                    f"Esta compra ultrapassa o limite do cartão: já há R$ {usage} em compras "
-                    f"ainda não pagas e esta compra é de R$ {amount} (limite de R$ {card.credit_limit}). "
+                    f"Esta compra ultrapassa o limite do cartão: já há {_brl_value(usage)} em compras "
+                    f"ainda não pagas e esta compra é de {_brl_value(amount)} (limite de {_brl_value(card.credit_limit)}). "
                     "Registre uma compra menor ou pague a fatura antes.",
                 )
         return cleaned
@@ -574,8 +579,8 @@ class CardPurchaseForm(forms.ModelForm):
             if usage + total_amount > card.credit_limit:
                 self.add_error(
                     "total_amount",
-                    f"Esta compra ultrapassa o limite do cartão: já há R$ {usage} em compras "
-                    f"ainda não pagas e esta compra é de R$ {total_amount} (limite de R$ {card.credit_limit}). "
+                    f"Esta compra ultrapassa o limite do cartão: já há {_brl_value(usage)} em compras "
+                    f"ainda não pagas e esta compra é de {_brl_value(total_amount)} (limite de {_brl_value(card.credit_limit)}). "
                     "Registre uma compra menor ou pague a fatura antes.",
                 )
         return cleaned
@@ -661,8 +666,8 @@ class PrepaidCardEntryForm(forms.ModelForm):
             if cleaned["amount"] > balance:
                 self.add_error(
                     "amount",
-                    f"Esta compra de R$ {cleaned['amount']} ultrapassa o saldo do cartão "
-                    f"na data (R$ {balance}). Registre uma recarga antes ou ajuste o valor.",
+                    f"Esta compra de {_brl_value(cleaned['amount'])} ultrapassa o saldo do cartão "
+                    f"na data ({_brl_value(balance)}). Registre uma recarga antes ou ajuste o valor.",
                 )
         return cleaned
 
