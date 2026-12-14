@@ -29,6 +29,10 @@ ALLOWED_HOSTS = [host.strip() for host in os.environ.get("DJANGO_ALLOWED_HOSTS",
 CSRF_TRUSTED_ORIGINS = [origin.strip() for origin in os.environ.get("DJANGO_CSRF_TRUSTED_ORIGINS", "").split(",") if origin.strip()]
 SECURE_COOKIES = env_bool("DJANGO_SECURE_COOKIES", False)
 
+# O admin fica desativado por padrão. Quando habilitado, serve apenas para
+# consulta (somente superusuário e modelos financeiros em modo somente leitura).
+ENABLE_ADMIN = env_bool("ENABLE_ADMIN", False)
+
 INSTALLED_APPS = [
     "django.contrib.admin",
     "django.contrib.auth",
@@ -84,6 +88,21 @@ DATABASES = {
     }
 }
 
+# O limitador de login precisa de um contador compartilhado entre os workers.
+# Em produção usa a tabela de cache no MySQL, criada por "manage.py
+# createcachetable" antes das migrações. Nos testes, memória local.
+if TESTING:
+    CACHES = {
+        "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}
+    }
+else:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.db.DatabaseCache",
+            "LOCATION": "finapp_cache",
+        }
+    }
+
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
     {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},
@@ -135,4 +154,29 @@ SECURE_HSTS_PRELOAD = env_bool("DJANGO_HSTS_PRELOAD", True)
 
 LOGIN_RATE_LIMIT_ENABLED = env_bool("LOGIN_RATE_LIMIT_ENABLED", True)
 LOGIN_RATE_LIMIT_MAX_ATTEMPTS = env_int("LOGIN_RATE_LIMIT_MAX_ATTEMPTS", 5)
+LOGIN_RATE_LIMIT_IP_MAX_ATTEMPTS = env_int("LOGIN_RATE_LIMIT_IP_MAX_ATTEMPTS", 20)
 LOGIN_RATE_LIMIT_WINDOW_SECONDS = env_int("LOGIN_RATE_LIMIT_WINDOW_SECONDS", 300)
+
+# Quantos proxies confiáveis existem antes do Django. Com 1, o IP do cliente
+# é a última entrada de X-Forwarded-For (o Caddy sobrescreve esse cabeçalho).
+TRUSTED_PROXY_COUNT = env_int("TRUSTED_PROXY_COUNT", 1)
+
+SECURITY_LOG_LEVEL = os.environ.get("FINAPP_SECURITY_LOG_LEVEL", "INFO").upper()
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {
+        "security": {"format": "%(asctime)s %(levelname)s %(name)s %(message)s"},
+    },
+    "handlers": {
+        "security": {"class": "logging.StreamHandler", "formatter": "security"},
+    },
+    "loggers": {
+        "finapp.security": {
+            "handlers": ["security"],
+            "level": SECURITY_LOG_LEVEL,
+            "propagate": False,
+        },
+    },
+}

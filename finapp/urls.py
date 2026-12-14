@@ -1,6 +1,7 @@
+from django.conf import settings
 from django.contrib import admin
 from django.contrib.auth import views as auth_views
-from django.urls import path
+from django.urls import path, reverse_lazy
 
 from dashboard.views import (
     account_create,
@@ -41,6 +42,7 @@ from dashboard.views import (
     card_invoice_payment,
     card_invoice_payment_cancel,
     card_invoice_cancel,
+    card_invoice_history,
     prepaid_card_entry_list,
     prepaid_card_entry_create,
     prepaid_card_entry_edit,
@@ -76,9 +78,23 @@ from dashboard.views import (
 
 
 urlpatterns = [
-    path("admin/", admin.site.urls),
     path("entrar/", auth_views.LoginView.as_view(template_name="registration/login.html"), name="login"),
     path("sair/", auth_views.LogoutView.as_view(), name="logout"),
+    path(
+        "senha/",
+        auth_views.PasswordChangeView.as_view(
+            template_name="registration/password_change_form.html",
+            success_url=reverse_lazy("password_change_done"),
+        ),
+        name="password_change",
+    ),
+    path(
+        "senha/alterada/",
+        auth_views.PasswordChangeDoneView.as_view(
+            template_name="registration/password_change_done.html"
+        ),
+        name="password_change_done",
+    ),
     path("conversa/", conversation_entry, name="conversation_entry"),
     path("exportar-dados/", data_export, name="data_export"),
     path("contas/", account_list, name="account_list"),
@@ -135,6 +151,7 @@ urlpatterns = [
     path("cartoes/compras/", card_transaction_list, name="card_transaction_list"),
     path("cartoes/faturas/", card_invoice_list, name="card_invoice_list"),
     path("cartoes/faturas/<uuid:invoice_id>/pagamento/", card_invoice_payment, name="card_invoice_payment"),
+    path("cartoes/faturas/<uuid:invoice_id>/historico/", card_invoice_history, name="card_invoice_history"),
     path("cartoes/faturas/<uuid:invoice_id>/pagamento/cancelar/", card_invoice_payment_cancel, name="card_invoice_payment_cancel"),
     path("cartoes/faturas/<uuid:invoice_id>/anular/", card_invoice_cancel, name="card_invoice_cancel"),
     path("cartoes/<uuid:card_id>/faturas/fechar/", card_invoice_close, name="card_invoice_close"),
@@ -149,3 +166,8 @@ urlpatterns = [
     path("movimentacoes/<uuid:movement_id>/historico/", movement_history, name="movement_history"),
     path("", dashboard, name="dashboard"),
 ]
+
+# Desativado por padrão: /admin/ responde 404. Quando habilitado, o admin é
+# somente leitura e restrito a superusuário (ver dashboard/admin.py).
+if settings.ENABLE_ADMIN:
+    urlpatterns.insert(0, path("admin/", admin.site.urls))

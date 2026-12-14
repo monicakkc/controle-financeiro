@@ -92,14 +92,20 @@ if not bind_seen:
 if not csrf_seen:
     updated.append(f"DJANGO_CSRF_TRUSTED_ORIGINS=https://{address}")
 
-for key in ("DJANGO_FORCE_HTTPS", "DJANGO_SECURE_COOKIES", "DJANGO_HSTS_SECONDS", "DJANGO_HSTS_INCLUDE_SUBDOMAINS", "DJANGO_HSTS_PRELOAD", "LOGIN_RATE_LIMIT_ENABLED", "LOGIN_RATE_LIMIT_MAX_ATTEMPTS", "LOGIN_RATE_LIMIT_WINDOW_SECONDS"):
+for key in ("DJANGO_FORCE_HTTPS", "DJANGO_SECURE_COOKIES", "DJANGO_HSTS_SECONDS", "DJANGO_HSTS_INCLUDE_SUBDOMAINS", "DJANGO_HSTS_PRELOAD", "LOGIN_RATE_LIMIT_ENABLED", "LOGIN_RATE_LIMIT_MAX_ATTEMPTS", "LOGIN_RATE_LIMIT_IP_MAX_ATTEMPTS", "LOGIN_RATE_LIMIT_WINDOW_SECONDS", "TRUSTED_PROXY_COUNT", "ENABLE_ADMIN"):
     if not any(line.startswith(f"{key}=") for line in updated):
         if key == "DJANGO_HSTS_SECONDS":
             updated.append("DJANGO_HSTS_SECONDS=31536000")
         elif key == "LOGIN_RATE_LIMIT_MAX_ATTEMPTS":
             updated.append("LOGIN_RATE_LIMIT_MAX_ATTEMPTS=5")
+        elif key == "LOGIN_RATE_LIMIT_IP_MAX_ATTEMPTS":
+            updated.append("LOGIN_RATE_LIMIT_IP_MAX_ATTEMPTS=20")
         elif key == "LOGIN_RATE_LIMIT_WINDOW_SECONDS":
             updated.append("LOGIN_RATE_LIMIT_WINDOW_SECONDS=300")
+        elif key == "TRUSTED_PROXY_COUNT":
+            updated.append("TRUSTED_PROXY_COUNT=1")
+        elif key == "ENABLE_ADMIN":
+            updated.append("ENABLE_ADMIN=false")
         else:
             updated.append(f"{key}=true")
 

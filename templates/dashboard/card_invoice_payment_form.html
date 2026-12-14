@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load formatting %}
 {% block title %}Pagamento da fatura · Organização Financeira{% endblock %}
 {% block body %}
 <div class="app-shell">
@@ -6,9 +7,9 @@
   <main class="main-content">
     <header class="topbar"><span class="eyebrow">SEU ESPAÇO FINANCEIRO</span><div class="user-chip"><span class="avatar">{{ request.user.username|first|upper }}</span><span>{{ request.user.username }}</span></div></header>
     <section class="welcome-row"><div><p class="eyebrow accent">CARTÕES · FATURA</p><h1>{% if payment and not payment.is_cancelled %}Corrigir pagamento{% else %}Registrar pagamento{% endif %}</h1><p class="welcome-copy">{{ invoice.card.name }} · vence em {{ invoice.due_date|date:"d/m/Y" }}</p></div></section>
-    <section class="summary-grid budget-summary"><article class="summary-card"><div class="card-heading"><span>Valor integral da fatura</span><span class="card-symbol burgundy">▣</span></div><strong>R$ {{ invoice.amount|floatformat:2 }}</strong><span class="card-foot">O pagamento não cria uma nova despesa</span></article></section>
+    <section class="summary-grid budget-summary"><article class="summary-card"><div class="card-heading"><span>Valor integral da fatura</span><span class="card-symbol burgundy">▣</span></div><strong>R$ {{ invoice.amount|brl }}</strong><span class="card-foot">O pagamento não cria uma nova despesa</span></article></section>
     {% if payment and payment.is_cancelled %}<div class="data-warning card-account-note"><strong>Pagamento cancelado anteriormente</strong><span>Ao salvar, um novo pagamento integral será registrado.</span></div>{% endif %}
-    <section class="panel form-panel"><form method="post" novalidate>{% csrf_token %}{{ form.non_field_errors }}
+    <section class="panel form-panel"><form method="post" novalidate>{% csrf_token %}{% include "partials/form_errors.html" %}
       <div class="form-grid">{% for field in form %}<div class="form-field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% if field.help_text %}<small>{{ field.help_text }}</small>{% endif %}{% for error in field.errors %}<span class="field-error">{{ error }}</span>{% endfor %}</div>{% endfor %}</div>
       <div class="form-actions"><a class="secondary-link" href="{% url 'card_invoice_list' %}?mes={{ invoice.due_date.month }}&ano={{ invoice.due_date.year }}">Cancelar</a><button class="primary-button" type="submit">Salvar pagamento integral</button></div>
     </form></section>

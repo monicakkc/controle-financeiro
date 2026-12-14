@@ -1,11 +1,12 @@
 {% extends "base.html" %}
+{% load formatting %}
 {% block title %}Histórico do aporte · Organização Financeira{% endblock %}
 {% block body %}
 <div class="app-shell">
   {% include "partials/sidebar.html" %}
   <main class="main-content">
     <header class="topbar"><span class="eyebrow">SEU ESPAÇO FINANCEIRO</span><div class="user-chip"><span class="avatar">{{ request.user.username|first|upper }}</span><span>{{ request.user.username }}</span></div></header>
-    <section class="welcome-row"><div><p class="eyebrow accent">{{ contribution.goal.name }}</p><h1>Histórico do aporte</h1><p class="welcome-copy">R$ {{ contribution.amount|floatformat:2 }} · {{ contribution.date|date:"d/m/Y" }}</p></div><a class="secondary-link" href="{% url 'goal_list' %}">Voltar aos objetivos</a></section>
+    <section class="welcome-row"><div><p class="eyebrow accent">{{ contribution.goal.name }}</p><h1>Histórico do aporte</h1><p class="welcome-copy">R$ {{ contribution.amount|brl }} · {{ contribution.date|date:"d/m/Y" }}</p></div><a class="secondary-link" href="{% url 'goal_list' %}">Voltar aos objetivos</a></section>
     <section class="panel history-panel"><ul class="history-list">{% for entry in entries %}<li><div class="history-heading"><strong>{{ entry.get_action_display }}</strong><time>{{ entry.created_at|date:"d/m/Y H:i" }}</time></div><details><summary>Ver dados registrados</summary><dl>{% if entry.before %}<div><dt>Antes</dt><dd>{{ entry.before }}</dd></div>{% endif %}{% if entry.after %}<div><dt>Depois</dt><dd>{{ entry.after }}</dd></div>{% endif %}</dl></details></li>{% empty %}<li>Nenhum registro de alteração.</li>{% endfor %}</ul></section>
   </main>
 </div>

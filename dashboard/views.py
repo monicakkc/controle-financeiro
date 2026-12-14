@@ -20,8 +20,9 @@ from decimal import Decimal, InvalidOperation
 from django.utils import timezone
 
 from .forms import CardInvoicePaymentForm, CardPurchaseForm, CardTransactionForm, CategoryForm, ConversationEntryTextForm, CsvImportCategoryRuleForm, CsvImportMappingForm, CsvImportUploadForm, DebtForm, DebtPaymentForm, FinancialAccountForm, FinancialGoalForm, GoalContributionForm, FinancialMovementForm, MonthlyBudgetForm, MonthlyBudgetRecurrenceForm, PaymentCardForm, PrepaidCardEntryForm
-from .models import CardInvoice, CardInvoiceLine, CardInvoicePayment, CardPurchase, CardPurchaseAudit, CardTransaction, CardTransactionAudit, Category, CsvImportBatch, CsvImportCategoryRule, Debt, DebtAudit, DebtPayment, DebtPaymentAudit, FinancialAccount, FinancialGoal, GoalContribution, GoalContributionAudit, FinancialMovement, FinancialMovementAudit, MonthlyBudget, MonthlyBudgetRecurrence, PaymentCard, PrepaidCardEntry, PrepaidCardEntryAudit
+from .models import CardInvoice, CardInvoiceAudit, CardInvoiceLine, CardInvoicePayment, CardInvoicePaymentAudit, CardPurchase, CardPurchaseAudit, CardTransaction, CardTransactionAudit, Category, CsvImportBatch, CsvImportCategoryRule, Debt, DebtAudit, DebtPayment, DebtPaymentAudit, FinancialAccount, FinancialGoal, GoalContribution, GoalContributionAudit, FinancialMovement, FinancialMovementAudit, MonthlyBudget, MonthlyBudgetRecurrence, PaymentCard, PrepaidCardEntry, PrepaidCardEntryAudit
 from .services import dashboard_snapshot, financial_report_snapshot, monthly_budget_snapshot
+from .movement_filters import filter_movements
 from .card_services import card_statement_snapshot, installment_schedule, invoice_dates, prepaid_card_balance
 from .debt_services import card_installment_debts, debt_estimate
 from .ofx import read_ofx as _read_ofx
@@ -82,6 +83,30 @@ def _debt_payment_snapshot(payment):
         "category": payment.category.name if payment.category_id else None,
         "status": payment.get_status_display(),
         "note": payment.note,
+    }
+
+
+def card_invoice_snapshot(invoice):
+    return {
+        "card": invoice.card.name,
+        "period_start": invoice.period_start.isoformat(),
+        "closing_date": invoice.closing_date.isoformat(),
+        "due_date": invoice.due_date.isoformat(),
+        "amount": format(invoice.amount, "f"),
+        "revision": invoice.revision,
+        "status": "Anulada" if invoice.is_cancelled else "Fechada",
+        "voided_at": invoice.voided_at.isoformat() if invoice.voided_at else None,
+    }
+
+
+def card_invoice_payment_snapshot(payment):
+    return {
+        "invoice_card": payment.invoice.card.name,
+        "invoice_due_date": payment.invoice.due_date.isoformat(),
+        "account": payment.account.name if payment.account_id else None,
+        "amount": format(payment.amount, "f"),
+        "paid_date": payment.paid_date.isoformat(),
+        "status": "Cancelado" if payment.is_cancelled else "Registrado",
     }
 
 
@@ -2037,6 +2062,12 @@ def card_invoice_close(request, card_id):
                         )
                         for item in realized
                     ])
+                    CardInvoiceAudit.objects.create(
+                        user=request.user,
+                        invoice=invoice,
+                        action=CardInvoiceAudit.Action.CLOSED,
+                        after=card_invoice_snapshot(invoice),
+                    )
                     messages.success(request, "Fatura fechada; o valor ficou congelado para pagamento.")
 
     if due_date:
@@ -2049,7 +2080,7 @@ def card_invoice_close(request, card_id):
 def card_invoice_cancel(request, invoice_id):
     with transaction.atomic():
         invoice = get_object_or_404(
-            CardInvoice.objects.select_for_update(),
+            CardInvoice.objects.select_for_update().select_related("card"),
             user=request.user,
             pk=invoice_id,
             is_cancelled=False,
@@ -2058,9 +2089,17 @@ def card_invoice_cancel(request, invoice_id):
         if has_active_payment:
             messages.error(request, "Cancele primeiro o pagamento antes de anular a fatura.")
             return redirect(f"{reverse('card_invoice_list')}?mes={invoice.due_date.month}&ano={invoice.due_date.year}")
+        before = card_invoice_snapshot(invoice)
         invoice.is_cancelled = True
         invoice.voided_at = timezone.now()
         invoice.save(update_fields=["is_cancelled", "voided_at", "updated_at"])
+        CardInvoiceAudit.objects.create(
+            user=request.user,
+            invoice=invoice,
+            action=CardInvoiceAudit.Action.VOIDED,
+            before=before,
+            after=card_invoice_snapshot(invoice),
+        )
     messages.success(request, "Fatura anulada e preservada no histórico. Os lançamentos podem ser corrigidos e fechados novamente.")
     return redirect(f"{reverse('card_invoice_list')}?mes={invoice.due_date.month}&ano={invoice.due_date.year}")
 
@@ -2074,6 +2113,12 @@ def card_invoice_payment(request, invoice_id):
         is_cancelled=False,
     )
     payment = CardInvoicePayment.objects.filter(invoice=invoice).first()
+    action = (
+        CardInvoicePaymentAudit.Action.UPDATED
+        if payment is not None
+        else CardInvoicePaymentAudit.Action.CREATED
+    )
+    before = card_invoice_payment_snapshot(payment) if payment is not None else None
     form = CardInvoicePaymentForm(request.POST or None, user=request.user, invoice=invoice, instance=payment)
     if request.method == "POST" and form.is_valid():
         with transaction.atomic():
@@ -2083,6 +2128,15 @@ def card_invoice_payment(request, invoice_id):
             payment_item.amount = invoice.amount
             payment_item.is_cancelled = False
             payment_item.save()
+            after = card_invoice_payment_snapshot(payment_item)
+            if before != after:
+                CardInvoicePaymentAudit.objects.create(
+                    user=request.user,
+                    payment=payment_item,
+                    action=action,
+                    before=before,
+                    after=after,
+                )
         messages.success(request, "Pagamento integral da fatura registrado; ele altera o saldo da conta, sem lançar a compra novamente como despesa.")
         return redirect(f"{reverse('card_invoice_list')}?mes={invoice.due_date.month}&ano={invoice.due_date.year}")
     return render(request, "dashboard/card_invoice_payment_form.html", {
@@ -2095,28 +2149,70 @@ def card_invoice_payment(request, invoice_id):
 @login_required
 @require_POST
 def card_invoice_payment_cancel(request, invoice_id):
-    payment = get_object_or_404(CardInvoicePayment, user=request.user, invoice_id=invoice_id, is_cancelled=False)
-    payment.is_cancelled = True
-    payment.save(update_fields=["is_cancelled", "updated_at"])
+    with transaction.atomic():
+        payment = get_object_or_404(
+            CardInvoicePayment.objects.select_for_update().select_related("invoice", "invoice__card", "account"),
+            user=request.user,
+            invoice_id=invoice_id,
+            is_cancelled=False,
+        )
+        before = card_invoice_payment_snapshot(payment)
+        payment.is_cancelled = True
+        payment.save(update_fields=["is_cancelled", "updated_at"])
+        CardInvoicePaymentAudit.objects.create(
+            user=request.user,
+            payment=payment,
+            action=CardInvoicePaymentAudit.Action.CANCELLED,
+            before=before,
+            after=card_invoice_payment_snapshot(payment),
+        )
     messages.success(request, "Pagamento cancelado; o débito foi removido do saldo e a fatura voltou a ficar em aberto.")
     return redirect(f"{reverse('card_invoice_list')}?mes={payment.invoice.due_date.month}&ano={payment.invoice.due_date.year}")
+
+
+@login_required
+def card_invoice_history(request, invoice_id):
+    invoice = get_object_or_404(
+        CardInvoice.objects.select_related("card", "payment", "payment__account"),
+        user=request.user,
+        pk=invoice_id,
+    )
+    payment = getattr(invoice, "payment", None)
+    payment_entries = payment.audit_entries.filter(user=request.user) if payment else []
+    return render(request, "dashboard/card_invoice_history.html", {
+        "invoice": invoice,
+        "entries": invoice.audit_entries.filter(user=request.user),
+        "payment": payment,
+        "payment_entries": payment_entries,
+    })
 
 
 @login_required
 def movement_list(request):
     from django.core.paginator import Paginator
 
-    movements = FinancialMovement.objects.filter(user=request.user).select_related(
-        "account",
-        "category",
-        "destination_account",
-        "debt_payment",
-        "goal_contribution",
-    ).order_by("-competence_date", "-created_at")
+    filter_form, movements, totals, filters_applied = filter_movements(request.user, request.GET)
     paginator = Paginator(movements, 50)
     page_number = request.GET.get("page")
     page_obj = paginator.get_page(page_number)
-    return render(request, "dashboard/movements.html", {"movements": page_obj.object_list, "page_obj": page_obj})
+
+    params = request.GET.copy()
+    params.pop("page", None)
+    querystring = params.urlencode()
+    has_active_filters = any(value for key, value in request.GET.items() if key != "page" and value)
+
+    return render(request, "dashboard/movements.html", {
+        "movements": page_obj.object_list,
+        "page_obj": page_obj,
+        "filter_form": filter_form,
+        "filters_applied": filters_applied,
+        "has_active_filters": has_active_filters,
+        "querystring": querystring,
+        "result_count": totals["count"],
+        "result_entries": totals["entries"],
+        "result_expenses": totals["expenses"],
+        "result_transfers": totals["transfers"],
+    })
 
 
 @login_required

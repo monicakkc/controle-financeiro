@@ -9,12 +9,19 @@
   <link rel="stylesheet" href="{% static 'css/app.css' %}">
   <link rel="stylesheet" href="{% static 'css/forms.css' %}">
   <link rel="stylesheet" href="{% static 'css/history.css' %}">
+  <link rel="stylesheet" href="{% static 'css/accessibility.css' %}">
 </head>
 <body>
+  <a class="skip-link" href="#main-content">Pular para o conteúdo</a>
   {% if messages %}<div class="flash-list" aria-live="polite">{% for message in messages %}<div class="flash-message">{{ message }}</div>{% endfor %}</div>{% endif %}
   {% block body %}{% endblock %}
   <script>
     (() => {
+      const main = document.querySelector("main.main-content, main");
+      if (main && !main.id) {
+        main.id = "main-content";
+        main.tabIndex = -1;
+      }
       const shell = document.querySelector(".app-shell");
       const sidebar = shell?.querySelector(".sidebar");
       const topbar = shell?.querySelector(".topbar");

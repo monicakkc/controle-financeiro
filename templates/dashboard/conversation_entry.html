@@ -1,25 +1,25 @@
 {% extends "base.html" %}
-{% block title %}Lançar por IA · Organização Financeira{% endblock %}
+{% block title %}Lançar por texto · Organização Financeira{% endblock %}
 {% block body %}
 <div class="app-shell">
   {% include "partials/sidebar.html" %}
   <main class="main-content">
     <header class="topbar"><span class="eyebrow">SEU ESPAÇO FINANCEIRO</span><div class="user-chip"><span class="avatar">{{ request.user.username|first|upper }}</span><span>{{ request.user.username }}</span></div></header>
-    <section class="welcome-row"><div><p class="eyebrow accent">REGISTRO ASSISTIDO</p><h1>{% if preview %}Confira antes de salvar{% else %}Lançar por IA{% endif %}</h1><p class="welcome-copy">{% if preview %}Revise e ajuste os campos. Nada será registrado até você confirmar.{% else %}Descreva uma receita, despesa, transferência entre suas contas ou compra no cartão.{% endif %}</p></div></section>
+    <section class="welcome-row"><div><p class="eyebrow accent">REGISTRO ASSISTIDO</p><h1>{% if preview %}Confira antes de salvar{% else %}Lançar por texto{% endif %}</h1><p class="welcome-copy">{% if preview %}Revise e ajuste os campos. Nada será registrado até você confirmar.{% else %}Descreva uma receita, despesa, transferência entre suas contas ou compra no cartão. A interpretação é local e baseada em regras, sem serviço externo de IA.{% endif %}</p></div></section>
 
     {% if preview %}
       <section class="panel form-panel">
         <div class="data-warning"><strong>Texto interpretado localmente</strong><span>O resumo abaixo foi montado no servidor da sua rede. Confira valor, data, categoria, conta ou cartão e parcelas antes de salvar.</span></div>
         {% if hints %}<div class="data-warning"><strong>Confira estes campos</strong><span>{% for hint in hints %}{{ hint }}{% if not forloop.last %} {% endif %}{% endfor %}</span></div>{% endif %}
         <blockquote class="conversation-quote">{{ original_text }}</blockquote>
-        <form method="post" novalidate>{% csrf_token %}<input type="hidden" name="step" value="confirm"><input type="hidden" name="entry_kind" value="{{ entry_kind|default:'movement' }}"><input type="hidden" name="original_text" value="{{ original_text }}">{{ form.non_field_errors }}
+        <form method="post" novalidate>{% csrf_token %}<input type="hidden" name="step" value="confirm"><input type="hidden" name="entry_kind" value="{{ entry_kind|default:'movement' }}"><input type="hidden" name="original_text" value="{{ original_text }}">{% include "partials/form_errors.html" %}
           <div class="form-grid">{% for field in form %}<div class="form-field{% if field.name == 'description' %} full-width{% endif %}"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% if field.help_text %}<small>{{ field.help_text }}</small>{% endif %}{% for error in field.errors %}<span class="field-error">{{ error }}</span>{% endfor %}</div>{% endfor %}</div>
           <div class="form-actions"><a class="secondary-link" href="{% url 'conversation_entry' %}">Recomeçar</a><button class="primary-button" type="submit">Confirmar e salvar</button></div>
         </form>
       </section>
     {% else %}
       <section class="panel form-panel">
-        <form method="post" novalidate>{% csrf_token %}{{ text_form.non_field_errors }}
+        <form method="post" novalidate>{% csrf_token %}{% include "partials/form_errors.html" with form=text_form %}
           <div class="form-field full-width"><label for="{{ text_form.text.id_for_label }}">{{ text_form.text.label }}</label>{{ text_form.text }}{% if text_form.text.help_text %}<small>{{ text_form.text.help_text }}</small>{% endif %}{% for error in text_form.text.errors %}<span class="field-error">{{ error }}</span>{% endfor %}</div>
           <div class="data-warning"><strong>O que esta versão entende</strong><span>Receitas e despesas; transferências entre contas próprias; compras em cartão de crédito, inclusive parceladas. Pagamentos de fatura continuam na tela Cartões. Sempre revise a prévia.</span></div>
           <div class="form-actions"><a class="secondary-link" href="{% url 'movement_list' %}">Voltar</a><button class="primary-button" type="submit">Gerar prévia</button></div>

@@ -4,5 +4,9 @@
 
 {$APP_BIND_IP} {
 	tls internal
-	reverse_proxy web:8000
+	reverse_proxy web:8000 {
+		# Sobrescreve o cabeçalho para que o Django veja apenas o IP real do
+		# cliente, e não um valor forjado enviado na requisição.
+		header_up X-Forwarded-For {http.request.remote.host}
+	}
 }

@@ -49,32 +49,25 @@ age-keygen -y "$KEY_FILE" > "$RECIPIENT_FILE"
 chmod 644 "$RECIPIENT_FILE"
 install -m 750 "$APP_DIR/backup-db.sh" /usr/local/sbin/finapp-db-backup
 
-cat > /etc/systemd/system/finapp-db-backup.service <<'UNIT'
-[Unit]
-Description=Encrypted personal finance database backup
-After=podman.socket
+for helper in setup-backup-cron.sh setup-backup-cleanup.sh; do
+  if [[ ! -f "$APP_DIR/$helper" ]]; then
+    echo "Não encontrei $APP_DIR/$helper. Copie o pacote completo antes de configurar o backup." >&2
+    exit 1
+  fi
+done
 
-[Service]
-Type=oneshot
-ExecStart=/usr/local/sbin/finapp-db-backup
-UNIT
+# Desativa o timer systemd antigo: o agendamento canônico é o cron diário
+# instalado por setup-backup-cron.sh (um único mecanismo, sem backup duplicado).
+if systemctl is-enabled --quiet finapp-db-backup.timer 2>/dev/null; then
+  echo "Desativando finapp-db-backup.timer (o cron diário será o agendamento canônico)..."
+  systemctl disable --now finapp-db-backup.timer 2>/dev/null || true
+fi
+rm -f /etc/systemd/system/finapp-db-backup.timer /etc/systemd/system/finapp-db-backup.service
+systemctl daemon-reload 2>/dev/null || true
 
-cat > /etc/systemd/system/finapp-db-backup.timer <<'UNIT'
-[Unit]
-Description=Daily encrypted personal finance database backup
+echo "Instalando o agendamento diário e a limpeza de backups antigos..."
+bash "$APP_DIR/setup-backup-cron.sh"
+bash "$APP_DIR/setup-backup-cleanup.sh"
 
-[Timer]
-OnCalendar=*-*-* 02:00:00 America/Sao_Paulo
-Persistent=true
-Unit=finapp-db-backup.service
-
-[Install]
-WantedBy=timers.target
-UNIT
-
-systemctl daemon-reload
-echo "Criando o primeiro backup para verificar a configuração..."
-/usr/local/sbin/finapp-db-backup
-systemctl enable --now finapp-db-backup.timer
-echo "Backup automático diário habilitado para 02:00 (America/Sao_Paulo)."
-systemctl status finapp-db-backup.timer --no-pager
+echo "Backup automático diário configurado. Log: /var/log/finapp-backup.log"
+echo "Último status: /var/lib/finapp-backup/last-status"

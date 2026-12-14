@@ -17,7 +17,7 @@ A tela inicial funciona como um resumo do seu momento financeiro:
 
 Dá para navegar entre meses e comparar o que foi planejado com o que realmente aconteceu.
 
-## Lançar por IA
+## Lançar por texto
 
 Você escreve (ou dita) do jeito que fala — por exemplo, *"mercado 87,50 no débito ontem"* — e o sistema monta uma **prévia do lançamento** com valor, data, tipo e categoria sugerida.
 
@@ -33,7 +33,7 @@ O coração do sistema: cada entrada e saída de dinheiro, com:
 - histórico de alterações, para saber o que mudou e quando;
 - cancelamento sem apagar o registro — o histórico financeiro continua confiável.
 
-A lista é paginada, então continua rápida mesmo com anos de lançamentos.
+A lista é paginada, então continua rápida mesmo com anos de lançamentos. Também há busca por texto e filtros por tipo, conta, categoria, situação, origem e período, com os totais do filtro já calculados.
 
 ## Contas e categorias
 
@@ -57,6 +57,7 @@ O módulo de cartões cobre tanto o crédito quanto o pré-pago:
 - compras à vista ou parceladas;
 - agrupamento automático por fatura;
 - fechamento de fatura e registro de pagamento integral;
+- histórico da fatura e do pagamento, com fechamento, anulação e cancelamento preservados;
 - as parcelas ainda não pagas aparecem como compromisso futuro, sem duplicar despesas.
 
 **Cartão pré-pago**
@@ -111,14 +112,16 @@ Seus dados são seus: você pode levar tudo embora quando quiser, sem pedir para
 ## Segurança e privacidade
 
 - O acesso é individual, por login e senha; cada pessoa vê apenas os próprios dados.
-- Muitas tentativas de senha errada bloqueiam temporariamente o acesso, dificultando ataques.
+- A senha pode ser trocada em **Alterar senha**, sem depender do admin do Django.
+- Muitas tentativas de senha errada bloqueiam temporariamente o acesso, inclusive no login do admin, dificultando ataques.
+- O admin do Django fica desativado por padrão; quando habilitado, é somente leitura e restrito a superusuário.
 - A conexão é criptografada por HTTPS, e o navegador é instruído a sempre usar a versão segura.
 - O sistema roda dentro da sua própria rede, sem depender de serviços de terceiros. Para acessar de fora de casa, o caminho recomendado é uma VPN — não abra portas no roteador.
 - Os lançamentos guardam histórico: alterações e cancelamentos ficam registrados, em vez de desaparecerem.
 
 ## Backup
 
-O banco de dados é copiado e **criptografado** automaticamente, e as cópias antigas são removidas depois de um tempo para não ocupar espaço sem limite. O sistema também permite **testar a restauração** de uma cópia sem tocar nos dados reais, para garantir que o backup realmente funciona quando for preciso.
+O banco de dados é copiado e **criptografado** automaticamente **todos os dias**, e as cópias antigas são removidas depois de um tempo para não ocupar espaço sem limite. O sistema também permite **testar a restauração** de uma cópia sem tocar nos dados reais, para garantir que o backup realmente funciona quando for preciso.
 
 ## Como começar
 
@@ -126,7 +129,7 @@ O banco de dados é copiado e **criptografado** automaticamente, e as cópias an
 2. Cadastre suas **contas** (onde o dinheiro está).
 3. Revise as **categorias** e ajuste às suas.
 4. Monte o **orçamento** do mês.
-5. Comece a lançar: pelo formulário, pelo **Lançar por IA** ou importando o extrato do banco.
+5. Comece a lançar: pelo formulário, pelo **Lançar por texto** ou importando o extrato do banco.
 
 Não há dados de exemplo: o sistema começa vazio e mostra apenas o que você registrar.
 
@@ -137,7 +140,9 @@ Não há dados de exemplo: o sistema começa vazio e mostra apenas o que você r
 A instalação, o HTTPS local, as regras de cálculo, a restauração de backup e o relatório de qualidade estão documentados em [`docs/`](docs/), com destaque para:
 
 - [`docs/RESTAURACAO_BACKUP.md`](docs/RESTAURACAO_BACKUP.md) — como verificar e restaurar uma cópia do banco.
+- [`docs/SEGURANCA_ACESSO.md`](docs/SEGURANCA_ACESSO.md) — admin, troca de senha, limite de login e IP confiável.
 - [`docs/RELATORIO_QA_FINAL_2026-12-13.md`](docs/RELATORIO_QA_FINAL_2026-12-13.md) — evidências de validação e operação.
+- [`docs/ROTEIRO_MELHORIAS_2026-12-13.md`](docs/ROTEIRO_MELHORIAS_2026-12-13.md) — diagnóstico, prioridades e roteiro de melhorias.
 - [`docs/REGRAS_SALDOS_E_PAINEL.md`](docs/REGRAS_SALDOS_E_PAINEL.md) — como os saldos e o painel são calculados.
 - [`docs/REGRAS_ORCAMENTO_MENSAL.md`](docs/REGRAS_ORCAMENTO_MENSAL.md) e [`docs/REGRAS_CARTOES.md`](docs/REGRAS_CARTOES.md) — regras de orçamento e cartões.
 - [`docs/HTTPS_ACESSO_LOCAL.md`](docs/HTTPS_ACESSO_LOCAL.md) — certificado e acesso na rede local.

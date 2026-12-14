@@ -24,10 +24,10 @@ Consolidar a revisão de QA sênior da aplicação de controle financeiro após 
 |---|---|
 | Aplicação no ar (`GET /entrar/`) | 200 |
 | HSTS | `max-age=31536000; includeSubDomains; preload` |
-| Rate limit no login | 429 após 5 tentativas em 5 minutos |
+| Rate limit no login | 429 após 5 tentativas em 5 minutos em `/entrar/` e `/admin/login/`, com contador compartilhado no MySQL |
 | Paginação nas listagens | 50 itens por página em 3 telas |
-| Testes automatizados | 14 testes, todos aprovados |
-| Backup criptografado diário | `finapp-db-backup.timer` ativo |
+| Testes automatizados | 42 testes aprovados na VM em 2026-12-14 (14 de regras + 16 operacionais + 12 de segurança) |
+| Backup criptografado diário | cron diário (novo padrão; timer systemd desativado) |
 | Restauração de backup validada | 35 tabelas, HTTP 200 em ambiente isolado |
 | Sincronização Windows → VM | conferida por `md5sum` |
 
@@ -47,8 +47,10 @@ Efeito: o navegador passa a exigir HTTPS para o host por um ano, impedindo downg
 
 | Arquivo | Alteração |
 |---|---|
-| `dashboard/middleware.py` (novo) | `LoginRateLimitMiddleware`: limita POSTs em `/entrar/` por IP + usuário, responde `429` com `Retry-After`, zera o contador em login bem-sucedido |
-| `finapp/settings.py` | middleware registrado em `MIDDLEWARE`; `LOGIN_RATE_LIMIT_ENABLED`, `LOGIN_RATE_LIMIT_MAX_ATTEMPTS` (5) e `LOGIN_RATE_LIMIT_WINDOW_SECONDS` (300) |
+| `dashboard/middleware.py` | `LoginRateLimitMiddleware`: limita POSTs em `/entrar/` e `/admin/login/` por IP + usuário e por IP, responde `429` com `Retry-After`, zera o contador em login bem-sucedido e registra falhas/bloqueios |
+| `finapp/settings.py` | middleware registrado em `MIDDLEWARE`; `DatabaseCache` compartilhado em produção (`finapp_cache`) e `LocMemCache` nos testes; `LOGIN_RATE_LIMIT_*`, `TRUSTED_PROXY_COUNT` e logger `finapp.security` |
+| `compose.yaml` | executa `python manage.py createcachetable` antes das migrações |
+| `Caddyfile` | sobrescreve `X-Forwarded-For` com o IP real da conexão |
 | `.env.example` / `setup-vm.sh` | variáveis documentadas e propagadas |
 
 ### 4.3 Paginação das listagens
@@ -76,6 +78,21 @@ Efeito: o navegador passa a exigir HTTPS para o host por um ano, impedindo downg
 
 Nenhum desses ajustes tem efeito em produção (gunicorn não roda com `test` no `argv`).
 
+### 4.6 Fase 2 — admin, senha e login
+
+| Arquivo | Alteração |
+|---|---|
+| `finapp/urls.py` | `/admin/` só é registrado com `ENABLE_ADMIN=true`; rotas `/senha/` e `/senha/alterada/` |
+| `dashboard/admin.py` | `ReadOnlyModelAdmin` em todos os modelos do app; `admin.site.has_permission` restrito a superusuário |
+| `templates/registration/password_change_*.html` | telas de troca de senha no mesmo layout do sistema |
+| `templates/partials/sidebar.html` | link **Alterar senha** |
+| `dashboard/tests/test_security_hardening.py` | testes do limitador, do admin e da troca de senha |
+
+Com `ENABLE_ADMIN=false` (padrão), `/admin/` responde 404. Quando habilitado,
+somente superusuário entra e nenhum modelo financeiro pode ser adicionado,
+alterado ou excluído. O procedimento operacional está em
+[`docs/SEGURANCA_ACESSO.md`](SEGURANCA_ACESSO.md).
+
 ## 5. Evidências de validação
 
 ### 5.1 Headers na ponta
@@ -102,13 +119,13 @@ docker compose run --rm --no-deps -e MYSQL_USER=root -e MYSQL_PASSWORD="$PW" \
 ```
 
 ```
-Found 14 test(s).
+Found 42 test(s).
 System check identified no issues (0 silenced).
-Ran 14 tests in 14.2s
+Ran 42 tests in 19.4s
 OK
 ```
 
-Cobrem: regras de saldo e resultado, orçamento mensal, cartão/parcelamento/fatura paga, cartão pré-pago, importação CSV (memória de categorias e duplicidade), escopo de acesso por usuário, exigência de POST para mudanças de estado, fluxo de dívidas e aportes, além da leitura de OFX.
+Cobrem: regras de saldo e resultado, orçamento mensal, cartão/parcelamento/fatura paga, cartão pré-pago, importação CSV (memória de categorias e duplicidade), escopo de acesso por usuário, exigência de POST para mudanças de estado, fluxo de dívidas e aportes, leitura de OFX, scripts operacionais de backup/restore, limitador de login, permissões do admin e troca de senha.
 
 ### 5.3 Backup e restauração validada
 
@@ -125,7 +142,7 @@ Os contêineres temporários serão removidos agora.
 Estado do agendamento:
 
 ```
-finapp-db-backup.timer   diário, 02:00 UTC (23:00 de Brasília)
+cron diário  02:00 America/Sao_Paulo (timer systemd desativado)
 ```
 
 Backups existentes na share `finapp-backups`:
@@ -135,8 +152,49 @@ finapp-mysql-20261211T164309Z.sql.gz.age
 finapp-mysql-20261211T164734Z.sql.gz.age
 finapp-mysql-20261212T133606Z.sql.gz.age
 finapp-mysql-20261213T153359Z.sql.gz.age
+finapp-mysql-20261214T010427Z.sql.gz.age
 finapp-recovery-key.txt.age
 ```
+
+### 5.4 Fase 2 — admin, senha e limite compartilhado
+
+```bash
+curl -kI https://192.168.1.250/admin/ | head -n 1
+curl -kI https://192.168.1.250/senha/ | grep -iE '^HTTP|^location'
+curl -kI https://192.168.1.250/entrar/ | grep -iE '^HTTP|strict-transport'
+```
+
+```
+HTTP/2 404
+HTTP/2 302
+location: /entrar/?next=/senha/
+HTTP/2 200
+strict-transport-security: max-age=31536000; includeSubDomains; preload
+```
+
+A tabela de cache existe no banco ativo:
+
+```bash
+docker compose exec -T db sh -ec \
+  'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot "$MYSQL_DATABASE" --batch --skip-column-names -e "SHOW TABLES LIKE \"finapp_cache\";"'
+```
+
+```
+finapp_cache
+```
+
+Teste manual com os dois workers do gunicorn e o mesmo IP/usuário:
+
+```
+tentativa 1: 200
+tentativa 2: 200
+tentativa 3: 200
+tentativa 4: 200
+tentativa 5: 200
+tentativa 6: 429
+```
+
+O logger `finapp.security` registrou `login falhou`, `login bloqueado` e `login aceito`, sem senha.
 
 ## 6. Incidentes resolvidos durante a implantação
 
@@ -153,17 +211,21 @@ finapp-recovery-key.txt.age
 
 ### 7.1 Rotina diária (automática)
 
-O backup roda por **cron** (`/etc/cron.d/finapp-backup`), todos os dias às 02:00 de America/Sao_Paulo, chamando `/usr/local/sbin/finapp-db-backup-3d`. Esse wrapper só executa o backup quando passaram 72 horas desde o último (estado em `/var/lib/finapp-backup/last-run`), garantindo o intervalo real de 3 dias sem a distorção do `*/3` do cron na virada do mês. O backup executa `backup-db.sh`: dump com `--single-transaction`, compressão gzip, criptografia `age`, validação de integridade e publicação na share.
+O backup roda por **cron** (`/etc/cron.d/finapp-backup`), todos os dias às 02:00 de America/Sao_Paulo, chamando `/usr/local/sbin/finapp-db-backup-scheduled`. O wrapper executa o backup no máximo uma vez por dia (controle em `/var/lib/finapp-backup/last-run`), grava o resultado em `/var/lib/finapp-backup/last-status` e permite alerta de falha por `FINAPP_BACKUP_ALERT_CMD`. O backup executa `backup-db.sh`: dump com `--single-transaction`, rotinas, triggers e eventos, compressão gzip, criptografia `age`, validação de integridade e publicação na share.
 
-A retenção é garantida por duas camadas: o próprio `backup-db.sh` remove arquivos com mais de 30 dias, e o cron diário `/etc/cron.d/finapp-backup-cleanup` (03:15 America/Sao_Paulo) roda `/usr/local/sbin/finapp-backup-cleanup`, que registra em `/var/log/finapp-backup-cleanup.log` o que removeu, preserva sempre os 3 backups mais recentes e aborta se a share não estiver montada. A chave de recuperação `finapp-recovery-key.txt.age` não é afetada.
+> **Aplicado em 2026-12-14:** `setup-backup.sh` instalou o cron diário e a limpeza, desativou o timer systemd antigo (`not-found`) e criou um backup novo. O `last-status` registrou `success`.
+
+A retenção é garantida pelo cron diário `/etc/cron.d/finapp-backup-cleanup` (03:15 America/Sao_Paulo), que roda `/usr/local/sbin/finapp-backup-cleanup`, registra em `/var/log/finapp-backup-cleanup.log` o que removeu, preserva sempre os 3 backups mais recentes e aborta se a share não estiver montada. A chave de recuperação `finapp-recovery-key.txt.age` não é afetada. O `backup-db.sh` não apaga mais arquivos; a limpeza é responsabilidade exclusiva desse cron.
 
 ### 7.2 Rotina mensal (manual, recomendada)
 
 ```bash
-sudo bash /opt/finapp/verify-restore.sh
+cd /opt/finapp
+sudo bash restore-db.sh --verify-only
+sudo bash verify-restore.sh
 ```
 
-Confirma que o backup mais recente abre, importa e a aplicação sobe. Não altera a base real.
+O `--verify-only` testa o **mesmo caminho de importação do script de emergência** em um banco temporário, sem tocar no banco ativo. O `verify-restore.sh` complementa com containers isolados e inicialização completa do Django. Nenhum dos dois altera a base real.
 
 ### 7.3 Restauração real (somente em incidente)
 
