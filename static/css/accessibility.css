@@ -714,10 +714,10 @@ tbody tr:hover {
 .nav-cta {
   display: flex;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 8px;
   margin: 0 0 14px;
-  padding: 11px 14px;
+  padding: 11px 12px;
   border-radius: 12px;
   background: #e5ad38;
   color: #471525;
