@@ -442,3 +442,23 @@ tr.has-pending td {
     text-decoration: none;
   }
 }
+
+/* Correções QA 2026-12-14: rótulo junto do select nos filtros e botão de exclusão. */
+.period-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.period-field label,
+.period-filter label {
+  white-space: nowrap;
+}
+
+.danger-button {
+  background: #8f2f3e;
+}
+
+.danger-button:hover {
+  background: #6e2431;
+}

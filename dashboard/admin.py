@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import CardInvoice, CardInvoiceAudit, CardInvoiceLine, CardInvoicePayment, CardInvoicePaymentAudit, CardPurchase, CardPurchaseAudit, CardTransaction, CardTransactionAudit, Category, CsvImportBatch, Debt, DebtAudit, DebtPayment, DebtPaymentAudit, FinancialAccount, FinancialGoal, GoalContribution, GoalContributionAudit, FinancialMovement, FinancialMovementAudit, PaymentCard, PrepaidCardEntry, PrepaidCardEntryAudit, RecurringMovement, RecurringMovementAudit
+from .models import CardInvoice, CardInvoiceAudit, CardInvoiceLine, CardInvoicePayment, CardInvoicePaymentAudit, CardPurchase, CardPurchaseAudit, CardTransaction, CardTransactionAudit, Category, CsvImportBatch, Debt, DebtAudit, DebtPayment, DebtPaymentAudit, FinancialAccount, FinancialAccountAudit, FinancialGoal, GoalContribution, GoalContributionAudit, FinancialMovement, FinancialMovementAudit, PaymentCard, PrepaidCardEntry, PrepaidCardEntryAudit, RecurringMovement, RecurringMovementAudit
 
 
 class ReadOnlyModelAdmin(admin.ModelAdmin):
@@ -232,6 +232,12 @@ class FinancialAccountAdmin(ReadOnlyModelAdmin):
     list_display = ("name", "account_type", "opening_date", "is_active")
     list_filter = ("account_type", "is_active")
     search_fields = ("name",)
+
+
+@admin.register(FinancialAccountAudit)
+class FinancialAccountAuditAdmin(ReadOnlyModelAdmin):
+    list_display = ("created_at", "action", "account", "user")
+    list_filter = ("action", "created_at")
 
 
 @admin.register(Category)

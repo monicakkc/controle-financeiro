@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Página não encontrada · Organização Financeira{% endblock %}
+{% block body %}
+<main class="login-page">
+  <section class="login-card">
+    <p class="eyebrow accent">404 · NÃO ENCONTRADO</p>
+    <h1>Esta página não existe</h1>
+    <p class="login-intro">O endereço pode ter sido digitado errado ou o registro pode ter sido removido. Seus dados estão seguros.</p>
+    <p><a class="primary-button link-button" href="{% url 'dashboard' %}">Voltar à Visão do mês</a></p>
+  </section>
+</main>
+{% endblock %}

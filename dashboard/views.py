@@ -23,7 +23,7 @@ from decimal import Decimal, InvalidOperation
 from django.utils import timezone
 
 from .forms import CardInvoicePaymentForm, CardPurchaseForm, CardTransactionForm, CategoryForm, ConversationEntryTextForm, CsvImportCategoryRuleForm, CsvImportMappingForm, CsvImportUploadForm, DebtForm, DebtPaymentForm, FinancialAccountForm, FinancialGoalForm, GoalContributionForm, FinancialMovementForm, MonthlyBudgetForm, MonthlyBudgetRecurrenceForm, PaymentCardForm, PrepaidCardEntryForm, ProfileEditForm, RecurringMovementForm, RegistrationForm
-from .models import CardInvoice, CardInvoiceAudit, CardInvoiceLine, CardInvoicePayment, CardInvoicePaymentAudit, CardPurchase, CardPurchaseAudit, CardTransaction, CardTransactionAudit, Category, CsvImportBatch, CsvImportCategoryRule, Debt, DebtAudit, DebtPayment, DebtPaymentAudit, FinancialAccount, FinancialGoal, GoalContribution, GoalContributionAudit, FinancialMovement, FinancialMovementAudit, MonthlyBudget, MonthlyBudgetRecurrence, PaymentCard, PrepaidCardEntry, PrepaidCardEntryAudit, RecurringMovement, RecurringMovementAudit
+from .models import CardInvoice, CardInvoiceAudit, CardInvoiceLine, CardInvoicePayment, CardInvoicePaymentAudit, CardPurchase, CardPurchaseAudit, CardTransaction, CardTransactionAudit, Category, CsvImportBatch, CsvImportCategoryRule, Debt, DebtAudit, DebtPayment, DebtPaymentAudit, FinancialAccount, FinancialAccountAudit, FinancialGoal, GoalContribution, GoalContributionAudit, FinancialMovement, FinancialMovementAudit, MonthlyBudget, MonthlyBudgetRecurrence, PaymentCard, PrepaidCardEntry, PrepaidCardEntryAudit, RecurringMovement, RecurringMovementAudit
 from .services import account_reconciliation, charts_snapshot, dashboard_snapshot, financial_report_snapshot, monthly_budget_snapshot, upcoming_obligations
 from .movement_filters import filter_movements
 from .recurring_services import generate_for_month, generate_next, next_competence, stop_recurring
@@ -38,6 +38,7 @@ def movement_snapshot(movement):
         "amount": format(movement.amount, "f"),
         "currency": movement.currency,
         "type": movement.get_movement_type_display(),
+        "adjustment_direction": movement.get_adjustment_direction_display() if movement.adjustment_direction else None,
         "status": movement.get_status_display(),
         "competence_date": movement.competence_date.isoformat(),
         "due_date": movement.due_date.isoformat() if movement.due_date else None,
@@ -46,6 +47,17 @@ def movement_snapshot(movement):
         "destination_account": movement.destination_account.name if movement.destination_account_id else None,
         "category": movement.category.name if movement.category_id else None,
         "source": movement.get_source_display(),
+    }
+
+
+def _account_snapshot(account):
+    return {
+        "name": account.name,
+        "account_type": account.get_account_type_display(),
+        "opening_balance": format(account.opening_balance, "f"),
+        "opening_date": account.opening_date.isoformat(),
+        "currency": account.currency,
+        "is_active": account.is_active,
     }
 
 
@@ -725,6 +737,7 @@ def _preview_csv_batch(batch):
                 "description": description,
                 "amount": amount,
                 "movement_type": movement_type,
+                "movement_type_label": FinancialMovement.MovementType(movement_type).label,
                 "normalized_description": normalized,
                 "external_reference": external_reference,
                 "legacy_reference": legacy_reference,
@@ -906,13 +919,7 @@ def _create_purchase_installments(purchase, user):
 @login_required
 def dashboard(request):
     today = timezone.localdate()
-    try:
-        year = int(request.GET.get("ano", today.year))
-        month = int(request.GET.get("mes", today.month))
-        if not 2000 <= year <= 2100 or not 1 <= month <= 12:
-            raise ValueError
-    except (TypeError, ValueError):
-        year, month = today.year, today.month
+    year, month = _selected_period(request, today)
     context = dashboard_snapshot(request.user, year, month, today)
     context["conversation_form"] = ConversationEntryTextForm()
     last_action = None
@@ -930,6 +937,23 @@ def dashboard(request):
             ).first()
             if purchase is not None:
                 last_action = {"description": purchase.description, "kind_label": "Compra no cartão"}
+    if last_action is None:
+        # Sem ação na sessão (ex.: nova sessão após logout), recupera a última
+        # movimentação criada por texto direto do banco para o Desfazer continuar
+        # disponível. Compras de cartão seguem restritas à sessão da criação.
+        latest = (
+            FinancialMovement.objects.filter(user=request.user, source=FinancialMovement.Source.CONVERSATION)
+            .exclude(status=FinancialMovement.Status.CANCELLED)
+            .order_by("-created_at")
+            .first()
+        )
+        if latest is not None:
+            last_action = {"description": latest.description, "kind_label": "Movimentação"}
+            request.session["conversation_last_action"] = {
+                "kind": "movement",
+                "movement_id": str(latest.pk),
+                "description": latest.description,
+            }
     context["last_conversation_action"] = last_action
     return render(request, "dashboard/home.html", context)
 
@@ -954,6 +978,22 @@ def profile_edit(request):
         messages.success(request, "Cadastro atualizado.")
         return redirect("profile_edit")
     return render(request, "registration/profile_edit.html", {"form": form})
+
+
+@login_required
+@require_POST
+def account_self_delete(request):
+    """Exclusão da própria conta pelo titular, com confirmação por senha."""
+    from django.contrib.auth import logout as auth_logout
+
+    password = request.POST.get("password", "")
+    if not request.user.check_password(password):
+        messages.error(request, "Senha incorreta. A conta não foi excluída.")
+        return redirect("profile_edit")
+    user = request.user
+    auth_logout(request)
+    user.delete()
+    return redirect("login")
 
 
 @login_required
@@ -1325,6 +1365,10 @@ def _selected_period(request, today=None):
             raise ValueError
     except (TypeError, ValueError):
         year, month = today.year, today.month
+        if request.method == "GET" and request.GET and any(
+            key in request.GET for key in ("mes", "ano", "month", "year")
+        ):
+            messages.warning(request, "Período inválido recebido; mostrando o mês atual.")
     return year, month
 
 
@@ -1648,7 +1692,13 @@ def account_create(request):
     form = FinancialAccountForm(request.POST or None)
     form.instance.user = request.user
     if request.method == "POST" and form.is_valid():
-        form.save()
+        with transaction.atomic():
+            account = form.save()
+            FinancialAccountAudit.objects.create(
+                user=request.user, account=account,
+                action=FinancialAccountAudit.Action.CREATED,
+                after=_account_snapshot(account),
+            )
         messages.success(request, "Conta cadastrada.")
         return redirect("account_list")
     return render(request, "dashboard/account_form.html", {"form": form, "is_edit": False})
@@ -1656,13 +1706,29 @@ def account_create(request):
 
 @login_required
 def account_edit(request, account_id):
-    account = get_object_or_404(FinancialAccount, user=request.user, pk=account_id, is_active=True)
+    account = get_object_or_404(FinancialAccount, user=request.user, pk=account_id)
+    before = _account_snapshot(account)
     form = FinancialAccountForm(request.POST or None, instance=account)
     if request.method == "POST" and form.is_valid():
-        form.save()
+        with transaction.atomic():
+            account = form.save()
+            FinancialAccountAudit.objects.create(
+                user=request.user, account=account,
+                action=FinancialAccountAudit.Action.UPDATED,
+                before=before, after=_account_snapshot(account),
+            )
         messages.success(request, "Conta atualizada.")
         return redirect("account_list")
     return render(request, "dashboard/account_form.html", {"form": form, "is_edit": True, "account": account})
+
+
+@login_required
+def account_history(request, account_id):
+    account = get_object_or_404(FinancialAccount, user=request.user, pk=account_id)
+    return render(request, "dashboard/account_history.html", {
+        "account": account,
+        "entries": account.audit_entries.filter(user=request.user),
+    })
 
 
 @login_required
@@ -1690,8 +1756,15 @@ def account_toggle(request, account_id):
     ).exists():
         messages.error(request, "Esta conta tem pagamentos de dívida planejados. Ajuste ou cancele os pagamentos antes de desativá-la.")
         return redirect("account_list")
+    before = _account_snapshot(account)
     account.is_active = not account.is_active
-    account.save(update_fields=["is_active", "updated_at"])
+    with transaction.atomic():
+        account.save(update_fields=["is_active", "updated_at"])
+        FinancialAccountAudit.objects.create(
+            user=request.user, account=account,
+            action=FinancialAccountAudit.Action.STATUS_CHANGED,
+            before=before, after=_account_snapshot(account),
+        )
     messages.success(request, "Conta reativada." if account.is_active else "Conta desativada; o histórico foi preservado.")
     return redirect("account_list")
 
@@ -1715,7 +1788,7 @@ def category_create(request):
 
 @login_required
 def category_edit(request, category_id):
-    category = get_object_or_404(Category, user=request.user, pk=category_id, is_active=True)
+    category = get_object_or_404(Category, user=request.user, pk=category_id)
     form = CategoryForm(request.POST or None, user=request.user, instance=category)
     if request.method == "POST" and form.is_valid():
         form.save()
@@ -1757,7 +1830,7 @@ def payment_card_create(request):
 
 @login_required
 def payment_card_edit(request, card_id):
-    card = get_object_or_404(PaymentCard, user=request.user, pk=card_id, is_active=True)
+    card = get_object_or_404(PaymentCard, user=request.user, pk=card_id)
     form = PaymentCardForm(request.POST or None, user=request.user, instance=card)
     if request.method == "POST" and form.is_valid():
         form.save()
@@ -1824,7 +1897,12 @@ def prepaid_card_entry_create(request):
                 action=PrepaidCardEntryAudit.Action.CREATED,
                 after=prepaid_entry_snapshot(entry),
             )
-        messages.success(request, f"{entry.get_entry_type_display()} registrada.")
+        _prepaid_agreement = {
+            PrepaidCardEntry.EntryType.OPENING: "Saldo inicial registrado.",
+            PrepaidCardEntry.EntryType.LOAD: "Crédito/recarga registrado.",
+            PrepaidCardEntry.EntryType.PURCHASE: "Compra registrada.",
+        }
+        messages.success(request, _prepaid_agreement.get(entry.entry_type, "Lançamento registrado."))
         query = urlencode({"mes": entry.event_date.month, "ano": entry.event_date.year})
         return redirect(f"{reverse('prepaid_entry_list')}?{query}")
     has_cards = PaymentCard.objects.filter(user=request.user, is_active=True, card_type=PaymentCard.CardType.PREPAID).exists()
@@ -3088,6 +3166,17 @@ def conversation_entry(request):
 @require_POST
 def conversation_undo(request):
     data = request.session.pop("conversation_last_action", None)
+    if not data:
+        # Nova sessão (ex.: após logout/login): desfaz a última movimentação
+        # criada por texto que ainda esteja vigente, direto do banco.
+        latest = (
+            FinancialMovement.objects.filter(user=request.user, source=FinancialMovement.Source.CONVERSATION)
+            .exclude(status=FinancialMovement.Status.CANCELLED)
+            .order_by("-created_at")
+            .first()
+        )
+        if latest is not None:
+            data = {"kind": "movement", "movement_id": str(latest.pk)}
     if not data:
         messages.info(request, "Não há lançamento por texto recente para desfazer.")
         return redirect("dashboard")

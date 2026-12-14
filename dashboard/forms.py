@@ -2,7 +2,7 @@ from django import forms
 from django.contrib.auth import get_user_model
 from django.contrib.auth.forms import UserCreationForm
 from django.core.exceptions import ValidationError
-from django.db.models import Q
+from django.db.models import Q, Sum
 from django.utils import timezone
 from decimal import Decimal
 import unicodedata
@@ -10,6 +10,26 @@ import unicodedata
 from .models import CardInvoice, CardInvoicePayment, CardPurchase, CardTransaction, Category, CsvImportBatch, CsvImportCategoryRule, Debt, DebtPayment, FinancialAccount, FinancialGoal, GoalContribution, FinancialMovement, MonthlyBudget, MonthlyBudgetRecurrence, PaymentCard, PrepaidCardEntry, RecurringMovement
 
 User = get_user_model()
+
+
+ZERO = Decimal("0.00")
+
+
+def _open_card_usage(user, card, exclude_purchase_plan_pk=None, exclude_transaction_pk=None):
+    """Compras confirmadas do cartão ainda não cobertas por pagamento de fatura."""
+    transactions = CardTransaction.objects.filter(
+        user=user, card=card, status=CardTransaction.Status.CONFIRMED
+    )
+    payments = CardInvoicePayment.objects.filter(user=user, invoice__card=card, is_cancelled=False)
+    if exclude_purchase_plan_pk is not None:
+        transactions = transactions.exclude(purchase_plan_id=exclude_purchase_plan_pk)
+        payments = payments.exclude(invoice__lines__transaction__purchase_plan_id=exclude_purchase_plan_pk)
+    if exclude_transaction_pk is not None:
+        transactions = transactions.exclude(pk=exclude_transaction_pk)
+        payments = payments.exclude(invoice__lines__transaction_id=exclude_transaction_pk)
+    charged = transactions.aggregate(total=Sum("amount"))["total"] or ZERO
+    paid = payments.aggregate(total=Sum("amount"))["total"] or ZERO
+    return charged - paid
 
 
 def _unique_email(cleaned_email, exclude_pk=None):
@@ -34,6 +54,27 @@ class RegistrationForm(UserCreationForm):
 
     def clean_email(self):
         return _unique_email(self.cleaned_data["email"].strip().lower())
+
+    def _post_clean(self):
+        super()._post_clean()
+        # O UserCreationForm anexa os erros dos validadores de senha ao campo de
+        # confirmação; na tela eles devem ficar no campo "Senha" (a divergência
+        # entre os dois campos continua apontada na confirmação).
+        password2_errors = list(self.errors.get("password2", []))
+        if password2_errors:
+            remaining = []
+            moved = []
+            for error in password2_errors:
+                message = getattr(error, "message", str(error))
+                if "correspondem" in message or "coincidem" in message:
+                    remaining.append(error)
+                else:
+                    moved.append(message)
+            self.errors.pop("password2", None)
+            for message in moved:
+                self.add_error("password1", message)
+            if remaining:
+                self.errors["password2"] = remaining
 
 
 class ProfileEditForm(forms.ModelForm):
@@ -125,7 +166,10 @@ class CategoryForm(forms.ModelForm):
     def __init__(self, *args, user, **kwargs):
         super().__init__(*args, **kwargs)
         self.user = user
-        self.fields["parent"].queryset = Category.objects.filter(user=user, is_active=True)
+        parents = Category.objects.filter(user=user, is_active=True)
+        if self.instance.pk and self.instance.parent_id:
+            parents = parents | Category.objects.filter(user=user, pk=self.instance.parent_id)
+        self.fields["parent"].queryset = parents
         self.fields["parent"].required = False
 
     def clean(self):
@@ -144,6 +188,7 @@ class FinancialMovementForm(forms.ModelForm):
             "description",
             "movement_type",
             "amount",
+            "adjustment_direction",
             "competence_date",
             "due_date",
             "settlement_date",
@@ -156,6 +201,7 @@ class FinancialMovementForm(forms.ModelForm):
             "description": "Descrição",
             "movement_type": "Tipo de movimentação",
             "amount": "Valor",
+            "adjustment_direction": "Direção do ajuste (só para ajuste de saldo)",
             "competence_date": "Data de competência",
             "due_date": "Vencimento (opcional)",
             "settlement_date": "Data de liquidação (opcional)",
@@ -180,24 +226,31 @@ class FinancialMovementForm(forms.ModelForm):
         self.fields["category"].required = False
         self.fields["account"].required = False
         self.fields["destination_account"].required = False
+        self.fields["adjustment_direction"].required = False
         self.fields["due_date"].required = False
         self.fields["settlement_date"].required = False
 
     def clean(self):
         cleaned = super().clean()
         movement_type = cleaned.get("movement_type")
-        account = cleaned.get("account")
         destination = cleaned.get("destination_account")
         category = cleaned.get("category")
 
         if movement_type == FinancialMovement.MovementType.TRANSFER:
-            if not account or not destination:
-                self.add_error("destination_account", "Informe a conta de origem e a conta de destino.")
-            elif account == destination:
-                self.add_error("destination_account", "As contas de origem e destino devem ser diferentes.")
+            # Origem/destino (faltando ou iguais) são validados uma única vez no
+            # model.clean(); repetir aqui duplicava a mensagem na tela.
             cleaned["category"] = None
         elif destination:
             self.add_error("destination_account", "Use uma conta de destino apenas para transferências.")
+
+        if movement_type == FinancialMovement.MovementType.ADJUSTMENT:
+            if not cleaned.get("adjustment_direction"):
+                self.add_error(
+                    "adjustment_direction",
+                    "Informe se este ajuste aumenta ou reduz o saldo da conta.",
+                )
+        else:
+            cleaned["adjustment_direction"] = None
 
         if category and movement_type in {
             FinancialMovement.MovementType.INCOME,
@@ -429,6 +482,20 @@ class CardTransactionForm(forms.ModelForm):
                 cleaned["status"] = CardTransaction.Status.PLANNED
             elif not self.instance.pk:
                 cleaned["status"] = CardTransaction.Status.CONFIRMED
+        card = cleaned.get("card")
+        amount = cleaned.get("amount")
+        if cleaned.get("status") == CardTransaction.Status.CONFIRMED and card is not None and card.credit_limit and amount:
+            usage = _open_card_usage(
+                self.user, card,
+                exclude_transaction_pk=self.instance.pk if self.instance.pk else None,
+            )
+            if usage + amount > card.credit_limit:
+                self.add_error(
+                    "amount",
+                    f"Esta compra ultrapassa o limite do cartão: já há R$ {usage} em compras "
+                    f"ainda não pagas e esta compra é de R$ {amount} (limite de R$ {card.credit_limit}). "
+                    "Registre uma compra menor ou pague a fatura antes.",
+                )
         return cleaned
 
 
@@ -493,6 +560,24 @@ class CardPurchaseForm(forms.ModelForm):
             cleaned["status"] = CardPurchase.Status.PLANNED
         elif not self.instance.pk and purchase_date:
             cleaned["status"] = CardPurchase.Status.CONFIRMED
+        card = cleaned.get("card")
+        if (
+            cleaned.get("status") == CardPurchase.Status.CONFIRMED
+            and card is not None
+            and card.credit_limit
+            and total_amount
+        ):
+            usage = _open_card_usage(
+                self.user, card,
+                exclude_purchase_plan_pk=self.instance.pk if self.instance.pk else None,
+            )
+            if usage + total_amount > card.credit_limit:
+                self.add_error(
+                    "total_amount",
+                    f"Esta compra ultrapassa o limite do cartão: já há R$ {usage} em compras "
+                    f"ainda não pagas e esta compra é de R$ {total_amount} (limite de R$ {card.credit_limit}). "
+                    "Registre uma compra menor ou pague a fatura antes.",
+                )
         return cleaned
 
 
@@ -560,6 +645,25 @@ class PrepaidCardEntryForm(forms.ModelForm):
                 cleaned["status"] = PrepaidCardEntry.Status.PLANNED
             elif not self.instance.pk and not cleaned.get("status"):
                 cleaned["status"] = PrepaidCardEntry.Status.CONFIRMED
+        if (
+            entry_type == PrepaidCardEntry.EntryType.PURCHASE
+            and cleaned.get("status") == PrepaidCardEntry.Status.CONFIRMED
+            and cleaned.get("card") is not None
+            and cleaned.get("amount")
+            and event_date
+        ):
+            from .card_services import prepaid_card_balance
+
+            balance = prepaid_card_balance(
+                cleaned["card"], as_of=event_date,
+                exclude_pk=self.instance.pk if self.instance.pk else None,
+            )
+            if cleaned["amount"] > balance:
+                self.add_error(
+                    "amount",
+                    f"Esta compra de R$ {cleaned['amount']} ultrapassa o saldo do cartão "
+                    f"na data (R$ {balance}). Registre uma recarga antes ou ajuste o valor.",
+                )
         return cleaned
 
 

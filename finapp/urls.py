@@ -6,7 +6,9 @@ from django.urls import path, reverse_lazy
 from dashboard.views import (
     account_create,
     account_edit,
+    account_history,
     account_list,
+    account_self_delete,
     account_toggle,
     budget_create,
     budget_copy_previous,
@@ -97,6 +99,7 @@ urlpatterns = [
     path("entrar/", auth_views.LoginView.as_view(template_name="registration/login.html"), name="login"),
     path("registrar/", user_register, name="register"),
     path("minha-conta/", profile_edit, name="profile_edit"),
+    path("minha-conta/excluir/", account_self_delete, name="account_self_delete"),
     path("sair/", auth_views.LogoutView.as_view(), name="logout"),
     path(
         "senha/",
@@ -151,6 +154,7 @@ urlpatterns = [
     path("contas/", account_list, name="account_list"),
     path("contas/nova/", account_create, name="account_create"),
     path("contas/<uuid:account_id>/editar/", account_edit, name="account_edit"),
+    path("contas/<uuid:account_id>/historico/", account_history, name="account_history"),
     path("contas/<uuid:account_id>/ativar/", account_toggle, name="account_toggle"),
     path("orcamento/", budget_list, name="budget_list"),
     path("orcamento/novo/", budget_create, name="budget_create"),

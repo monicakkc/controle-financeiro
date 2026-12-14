@@ -1,0 +1,355 @@
+"""Correções da rodada QA de usuário novo (F02–F11, 2026-12-14)."""
+from datetime import date
+from decimal import Decimal
+
+from django.contrib.auth import get_user_model
+from django.test import Client, TestCase
+from django.urls import reverse
+from django.utils import timezone
+
+from dashboard.card_services import prepaid_card_balance
+from dashboard.forms import (
+    CardPurchaseForm,
+    FinancialMovementForm,
+    PrepaidCardEntryForm,
+    RegistrationForm,
+)
+from dashboard.models import (
+    CardPurchase,
+    CardTransaction,
+    Category,
+    CsvImportBatch,
+    FinancialAccount,
+    FinancialAccountAudit,
+    FinancialMovement,
+    PaymentCard,
+    PrepaidCardEntry,
+)
+from dashboard.movement_filters import filter_movements
+from dashboard.services import _delta_percent, dashboard_snapshot
+from dashboard.views import _preview_csv_batch
+
+
+class QACorrecoesBase(TestCase):
+    def setUp(self):
+        User = get_user_model()
+        self.today = timezone.localdate()
+        self.user = User.objects.create_user(username="qa-correcoes", password="qa-test-password")
+        self.account = FinancialAccount.objects.create(
+            user=self.user, name="Conta QA", account_type=FinancialAccount.AccountType.BANK,
+            opening_balance=Decimal("500.00"), opening_date=date(2026, 1, 1),
+        )
+        self.expense_category = Category.objects.create(
+            user=self.user, name="Despesa QA", kind=Category.Kind.EXPENSE
+        )
+        self.income_category = Category.objects.create(
+            user=self.user, name="Receita QA", kind=Category.Kind.INCOME
+        )
+
+    def add_movement(self, *, kind, amount, status, day=8, **extra):
+        return FinancialMovement.objects.create(
+            user=self.user, description="Movimento QA", amount=Decimal(amount),
+            movement_type=kind, status=status,
+            competence_date=date(2026, 6, day), settlement_date=date(2026, 6, day),
+            account=self.account, **extra,
+        )
+
+
+class MovementTotalsTests(QACorrecoesBase):
+    """F02: totais do filtro não misturam cancelados nem previstos por padrão."""
+
+    def test_cancelled_and_planned_do_not_pollute_default_totals(self):
+        self.add_movement(kind=FinancialMovement.MovementType.EXPENSE, amount="100.00",
+                          status=FinancialMovement.Status.CONFIRMED, category=self.expense_category)
+        self.add_movement(kind=FinancialMovement.MovementType.EXPENSE, amount="50.00",
+                          status=FinancialMovement.Status.PLANNED, category=self.expense_category)
+        self.add_movement(kind=FinancialMovement.MovementType.EXPENSE, amount="10.00",
+                          status=FinancialMovement.Status.CANCELLED, category=self.expense_category)
+
+        _, _, totals, _ = filter_movements(self.user, {})
+        self.assertEqual(totals["count"], 3)
+        self.assertEqual(totals["expenses"], Decimal("100.00"))
+
+        _, _, planned_totals, _ = filter_movements(self.user, {"situacao": "planned"})
+        self.assertEqual(planned_totals["expenses"], Decimal("50.00"))
+
+        _, _, cancelled_totals, _ = filter_movements(self.user, {"situacao": "cancelled"})
+        self.assertEqual(cancelled_totals["count"], 1)
+        self.assertEqual(cancelled_totals["expenses"], Decimal("0.00"))
+
+
+class AdjustmentDirectionTests(QACorrecoesBase):
+    """F04: ajuste de saldo com direção entra no saldo; legado continua sinalizado."""
+
+    def test_directional_adjustments_change_balance_and_legacy_ones_do_not(self):
+        self.add_movement(
+            kind=FinancialMovement.MovementType.ADJUSTMENT, amount="40.00",
+            status=FinancialMovement.Status.CONFIRMED,
+            adjustment_direction=FinancialMovement.AdjustmentDirection.INCREASE,
+        )
+        self.add_movement(
+            kind=FinancialMovement.MovementType.ADJUSTMENT, amount="15.00",
+            status=FinancialMovement.Status.CONFIRMED, day=9,
+            adjustment_direction=FinancialMovement.AdjustmentDirection.DECREASE,
+        )
+        # Registro legado: criado via ORM (sem clean), sem direção.
+        self.add_movement(
+            kind=FinancialMovement.MovementType.ADJUSTMENT, amount="999.00",
+            status=FinancialMovement.Status.CONFIRMED, day=10,
+        )
+
+        snapshot = dashboard_snapshot(self.user, 2026, 6, as_of=date(2026, 6, 30))
+        balance = {row["account"].pk: row["balance"] for row in snapshot["account_rows"]}[self.account.pk]
+        self.assertEqual(balance, Decimal("525.00"))
+        self.assertEqual(snapshot["adjustment_count"], 1)
+
+    def test_form_requires_direction_for_adjustment(self):
+        form = FinancialMovementForm(
+            {
+                "description": "Ajuste QA", "movement_type": "adjustment", "amount": "10.00",
+                "competence_date": "2026-06-08", "settlement_date": "2026-06-08",
+                "account": str(self.account.pk), "status": "confirmed",
+            },
+            user=self.user,
+        )
+        self.assertFalse(form.is_valid())
+        self.assertIn("adjustment_direction", form.errors)
+
+    def test_transfer_same_account_shows_single_message(self):
+        """F10: nada de mensagens duplicadas de transferência no formulário."""
+        form = FinancialMovementForm(
+            {
+                "description": "Transf QA", "movement_type": "transfer", "amount": "10.00",
+                "competence_date": "2026-06-08", "settlement_date": "2026-06-08",
+                "account": str(self.account.pk), "destination_account": str(self.account.pk),
+                "status": "confirmed",
+            },
+            user=self.user,
+        )
+        self.assertFalse(form.is_valid())
+        self.assertEqual(len(form.errors["destination_account"]), 1)
+
+
+class LimitAndBalanceGuardTests(QACorrecoesBase):
+    """F03: saldo pré-pago e limite de crédito passam a ser respeitados."""
+
+    def setUp(self):
+        super().setUp()
+        self.first_of_month = self.today.replace(day=1)
+        self.prepaid = PaymentCard.objects.create(
+            user=self.user, name="Pré-pago QA", card_type=PaymentCard.CardType.PREPAID,
+        )
+        PrepaidCardEntry.objects.create(
+            user=self.user, card=self.prepaid, entry_type=PrepaidCardEntry.EntryType.OPENING,
+            description="Abertura QA", amount=Decimal("100.00"),
+            event_date=self.first_of_month, status=PrepaidCardEntry.Status.CONFIRMED,
+        )
+        self.credit = PaymentCard.objects.create(
+            user=self.user, name="Crédito QA", card_type=PaymentCard.CardType.CREDIT,
+            credit_limit=Decimal("2000.00"), closing_day=20, due_day=26,
+            paying_account=self.account,
+        )
+        CardTransaction.objects.create(
+            user=self.user, card=self.credit, category=self.expense_category,
+            description="Compra existente", amount=Decimal("1800.00"),
+            purchase_date=self.today, installment_number=1, installment_count=1,
+            status=CardTransaction.Status.CONFIRMED,
+        )
+
+    def test_prepaid_purchase_above_balance_is_rejected(self):
+        form = PrepaidCardEntryForm(
+            {
+                "card": str(self.prepaid.pk), "entry_type": "purchase",
+                "event_date": self.today.isoformat(), "description": "Acima do saldo",
+                "amount": "150.00", "category": str(self.expense_category.pk),
+                "status": "confirmed",
+            },
+            user=self.user,
+        )
+        self.assertFalse(form.is_valid())
+        self.assertIn("amount", form.errors)
+
+        ok = PrepaidCardEntryForm(
+            {
+                "card": str(self.prepaid.pk), "entry_type": "purchase",
+                "event_date": self.today.isoformat(), "description": "Dentro do saldo",
+                "amount": "90.00", "category": str(self.expense_category.pk),
+                "status": "confirmed",
+            },
+            user=self.user,
+        )
+        self.assertTrue(ok.is_valid(), ok.errors)
+
+    def test_credit_purchase_above_open_limit_is_rejected(self):
+        base = {
+            "card": str(self.credit.pk), "purchase_date": self.today.isoformat(),
+            "description": "Nova compra", "category": str(self.expense_category.pk),
+            "installment_count": "1", "status": "confirmed",
+        }
+        form = CardPurchaseForm({**base, "total_amount": "300.00"}, user=self.user)
+        self.assertFalse(form.is_valid())
+        self.assertIn("total_amount", form.errors)
+
+        ok = CardPurchaseForm({**base, "total_amount": "150.00"}, user=self.user)
+        self.assertTrue(ok.is_valid(), ok.errors)
+
+    def test_prepaid_balance_helper_excludes_entry_being_edited(self):
+        entry = PrepaidCardEntry.objects.create(
+            user=self.user, card=self.prepaid, entry_type=PrepaidCardEntry.EntryType.PURCHASE,
+            description="Compra QA", amount=Decimal("30.00"), event_date=self.today,
+            status=PrepaidCardEntry.Status.CONFIRMED, category=self.expense_category,
+        )
+        self.assertEqual(prepaid_card_balance(self.prepaid, as_of=self.today), Decimal("70.00"))
+        self.assertEqual(
+            prepaid_card_balance(self.prepaid, as_of=self.today, exclude_pk=entry.pk),
+            Decimal("100.00"),
+        )
+
+
+class AccountAuditAndEditingTests(QACorrecoesBase):
+    """F05/F06: auditoria de conta e edição de cadastros inativos."""
+
+    def setUp(self):
+        super().setUp()
+        self.client.force_login(self.user)
+
+    def test_account_create_edit_toggle_write_audit_and_history_page(self):
+        response = self.client.post(reverse("account_create"), {
+            "name": "Conta auditada", "account_type": "cash",
+            "opening_balance": "10.00", "opening_date": "2026-06-01",
+        })
+        self.assertEqual(response.status_code, 302)
+        account = FinancialAccount.objects.get(user=self.user, name="Conta auditada")
+
+        self.client.post(reverse("account_edit", args=[account.pk]), {
+            "name": "Conta auditada", "account_type": "cash",
+            "opening_balance": "77.00", "opening_date": "2026-06-01",
+        })
+        self.client.post(reverse("account_toggle", args=[account.pk]))
+
+        entries = list(account.audit_entries.order_by("created_at"))
+        self.assertEqual(len(entries), 3)
+        self.assertEqual(entries[1].before["opening_balance"], "10.00")
+        self.assertEqual(entries[1].after["opening_balance"], "77.00")
+        self.assertFalse(entries[2].after["is_active"])
+
+        history = self.client.get(reverse("account_history", args=[account.pk]))
+        self.assertEqual(history.status_code, 200)
+        self.assertContains(history, "Histórico da conta")
+
+        other = Client()
+        other.force_login(get_user_model().objects.create_user(
+            username="qa-outro", password="qa-other-password"))
+        self.assertEqual(other.get(reverse("account_history", args=[account.pk])).status_code, 404)
+
+    def test_inactive_category_and_account_can_be_edited(self):
+        category = Category.objects.create(
+            user=self.user, name="Inativa QA", kind=Category.Kind.EXPENSE, is_active=False,
+        )
+        response = self.client.get(reverse("category_edit", args=[category.pk]))
+        self.assertEqual(response.status_code, 200)
+        response = self.client.post(reverse("category_edit", args=[category.pk]), {
+            "name": "Inativa renomeada", "kind": "expense", "parent": "",
+        })
+        self.assertEqual(response.status_code, 302)
+        category.refresh_from_db()
+        self.assertEqual(category.name, "Inativa renomeada")
+
+        inactive_account = FinancialAccount.objects.create(
+            user=self.user, name="Conta inativa QA", account_type=FinancialAccount.AccountType.CASH,
+            opening_balance=Decimal("5.00"), opening_date=date(2026, 6, 1), is_active=False,
+        )
+        self.assertEqual(
+            self.client.get(reverse("account_edit", args=[inactive_account.pk])).status_code, 200
+        )
+
+    def test_self_delete_requires_correct_password(self):
+        deletable = get_user_model().objects.create_user(
+            username="qa-apagar", password="QaApagar#2026")
+        client = Client()
+        client.force_login(deletable)
+        client.post(reverse("account_self_delete"), {"password": "senha-errada"})
+        self.assertTrue(get_user_model().objects.filter(username="qa-apagar").exists())
+
+        client.post(reverse("account_self_delete"), {"password": "QaApagar#2026"})
+        self.assertFalse(get_user_model().objects.filter(username="qa-apagar").exists())
+
+
+class ConversationUndoPersistenceTests(QACorrecoesBase):
+    """F07: Desfazer continua disponível em uma nova sessão."""
+
+    def test_dashboard_shows_undo_from_database_after_new_login(self):
+        movement = FinancialMovement.objects.create(
+            user=self.user, description="QA gasto pelo texto", amount=Decimal("15.00"),
+            movement_type=FinancialMovement.MovementType.EXPENSE,
+            status=FinancialMovement.Status.CONFIRMED, source=FinancialMovement.Source.CONVERSATION,
+            competence_date=self.today, settlement_date=self.today,
+            account=self.account, category=self.expense_category,
+        )
+        other_client = Client()
+        other_client.force_login(self.user)
+        response = other_client.get(reverse("dashboard"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "QA gasto pelo texto")
+
+        other_client.post(reverse("conversation_undo"))
+        movement.refresh_from_db()
+        self.assertEqual(movement.status, FinancialMovement.Status.CANCELLED)
+
+
+class PeriodAndNotFoundTests(QACorrecoesBase):
+    """F08/F09: percentual com base negativa e período inválido avisado."""
+
+    def test_delta_percent_with_nonpositive_base_is_none(self):
+        self.assertIsNone(_delta_percent(Decimal("1978.10"), Decimal("-60.00")))
+        self.assertIsNone(_delta_percent(Decimal("10.00"), Decimal("0.00")))
+        self.assertEqual(_delta_percent(Decimal("110.00"), Decimal("100.00")), 10.0)
+
+    def test_invalid_month_shows_warning_and_falls_back(self):
+        self.client.force_login(self.user)
+        response = self.client.get(reverse("dashboard"), {"mes": "13", "ano": "2026"})
+        self.assertEqual(response.status_code, 200)
+        messages = [str(message) for message in response.context["messages"]]
+        self.assertTrue(any("Período inválido" in message for message in messages))
+
+    def test_unknown_route_renders_branded_404(self):
+        client = Client(raise_request_exception=False)
+        response = client.get("/rota-inexistente-qa/")
+        self.assertEqual(response.status_code, 404)
+        self.assertContains(response, "Esta página não existe", status_code=404)
+
+
+class RegistrationAndImportWordingTests(QACorrecoesBase):
+    """F10: erros de senha no campo certo e tipo da importação em português."""
+
+    def test_weak_password_errors_land_on_password_field(self):
+        form = RegistrationForm({
+            "username": "qa-novo", "email": "qa-novo@example.com",
+            "password1": "123456", "password2": "123456",
+        })
+        self.assertFalse(form.is_valid())
+        self.assertIn("password1", form.errors)
+        self.assertIn("muito curta", str(form.errors["password1"]))
+
+    def test_password_mismatch_stays_on_confirmation_field(self):
+        form = RegistrationForm({
+            "username": "qa-novo", "email": "qa-novo@example.com",
+            "password1": "QaForte#2026", "password2": "OutraSenha#2026",
+        })
+        self.assertFalse(form.is_valid())
+        self.assertIn("password2", form.errors)
+
+    def test_import_preview_uses_portuguese_type_label(self):
+        batch = CsvImportBatch.objects.create(
+            user=self.user, account=self.account, file_name="qa.csv",
+            headers=["Data", "Descrição", "Valor"],
+            mapping={
+                "date_column": "Data", "description_column": "Descrição",
+                "amount_column": "Valor", "date_format": "auto",
+                "amount_mode": "negative_expense",
+            },
+            rows=[{"Data": "10/06/2026", "Descrição": "Mercado QA", "Valor": "-25,90"}],
+        )
+        rows = _preview_csv_batch(batch)
+        self.assertEqual(rows[0]["movement_type"], "expense")
+        self.assertEqual(rows[0]["movement_type_label"], "Despesa")

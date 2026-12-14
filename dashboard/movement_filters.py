@@ -7,6 +7,7 @@ from .models import Category, FinancialAccount, FinancialMovement
 
 ZERO = Decimal("0.00")
 ENTRY_TYPES = (FinancialMovement.MovementType.INCOME, FinancialMovement.MovementType.REFUND)
+POSTED_STATUSES = (FinancialMovement.Status.CONFIRMED, FinancialMovement.Status.RECONCILED)
 
 
 class MovementFilterForm(forms.Form):
@@ -108,12 +109,22 @@ def filter_movements(user, params=None):
                 queryset = queryset.filter(competence_date__lte=data["ate"])
 
     queryset = queryset.order_by("-competence_date", "-created_at")
-    totals = queryset.aggregate(
+    # Totais do filtro: cancelados nunca somam (mesma regra do painel). Sem um
+    # filtro explícito de situação, só realizados (confirmado/conciliado) somam;
+    # previsto/pendente só somam quando a pessoa filtra por essa situação.
+    situacao = form.cleaned_data.get("situacao") if (form.is_bound and form.is_valid()) else ""
+    totals_qs = queryset
+    if not situacao:
+        totals_qs = totals_qs.filter(status__in=POSTED_STATUSES)
+    elif situacao == FinancialMovement.Status.CANCELLED:
+        totals_qs = totals_qs.none()
+    totals = totals_qs.aggregate(
         count=Count("id"),
         entries=Sum("amount", filter=Q(movement_type__in=ENTRY_TYPES)),
         expenses=Sum("amount", filter=Q(movement_type=FinancialMovement.MovementType.EXPENSE)),
         transfers=Sum("amount", filter=Q(movement_type=FinancialMovement.MovementType.TRANSFER)),
     )
+    totals["count"] = queryset.count()
     totals = {
         "count": totals["count"] or 0,
         "entries": totals["entries"] or ZERO,

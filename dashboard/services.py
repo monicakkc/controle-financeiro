@@ -42,14 +42,18 @@ def _balances_as_of(user, accounts, as_of):
         settlement_date__lte=as_of,
     ).select_related("account", "destination_account")
     for movement in movements.iterator():
-        if movement.movement_type == FinancialMovement.MovementType.ADJUSTMENT:
-            continue
         account = accounts_by_id.get(movement.account_id)
         if account and movement.settlement_date > account.opening_date:
             if movement.movement_type in (FinancialMovement.MovementType.INCOME, FinancialMovement.MovementType.REFUND):
                 balances[account.pk] += movement.amount
             elif movement.movement_type in (FinancialMovement.MovementType.EXPENSE, FinancialMovement.MovementType.TRANSFER):
                 balances[account.pk] -= movement.amount
+            elif movement.movement_type == FinancialMovement.MovementType.ADJUSTMENT:
+                if movement.adjustment_direction == FinancialMovement.AdjustmentDirection.INCREASE:
+                    balances[account.pk] += movement.amount
+                elif movement.adjustment_direction == FinancialMovement.AdjustmentDirection.DECREASE:
+                    balances[account.pk] -= movement.amount
+                # Ajuste legado sem direção permanece fora do saldo (sinalizado no painel).
         destination = accounts_by_id.get(movement.destination_account_id)
         if (
             movement.movement_type == FinancialMovement.MovementType.TRANSFER
@@ -104,7 +108,7 @@ def _cash_flow_projection(user, accounts, selected_year, selected_month, as_of):
                 if event_date <= reference_date:
                     event_date = reference_date + timedelta(days=1)
 
-            if event_date > end_date or movement.movement_type == FinancialMovement.MovementType.ADJUSTMENT:
+            if event_date > end_date:
                 continue
             account = accounts_by_id.get(movement.account_id)
             destination = accounts_by_id.get(movement.destination_account_id)
@@ -113,6 +117,11 @@ def _cash_flow_projection(user, accounts, selected_year, selected_month, as_of):
                 events.append({"date": event_date, "account": account, "description": movement.description, "label": label, "change": movement.amount})
             elif account and movement_type == FinancialMovement.MovementType.EXPENSE:
                 events.append({"date": event_date, "account": account, "description": movement.description, "label": label, "change": -movement.amount})
+            elif account and movement_type == FinancialMovement.MovementType.ADJUSTMENT:
+                if movement.adjustment_direction == FinancialMovement.AdjustmentDirection.INCREASE:
+                    events.append({"date": event_date, "account": account, "description": movement.description, "label": label, "change": movement.amount})
+                elif movement.adjustment_direction == FinancialMovement.AdjustmentDirection.DECREASE:
+                    events.append({"date": event_date, "account": account, "description": movement.description, "label": label, "change": -movement.amount})
             elif movement_type == FinancialMovement.MovementType.TRANSFER:
                 if account:
                     events.append({"date": event_date, "account": account, "description": f"Transferência · {movement.description}", "label": label, "change": -movement.amount})
@@ -225,13 +234,18 @@ def dashboard_snapshot(user, year, month, as_of=None):
 
     missing_settlement_movements = posted.filter(
         settlement_date__isnull=True,
-    ).exclude(movement_type=FinancialMovement.MovementType.ADJUSTMENT)
+    ).exclude(
+        movement_type=FinancialMovement.MovementType.ADJUSTMENT,
+        adjustment_direction__isnull=True,
+    )
     missing_settlement_count = missing_settlement_movements.count()
     missing_settlement_rows = list(
         missing_settlement_movements.select_related("account").order_by("-competence_date", "-created_at")[:5]
     )
+    # Só ajustes legados sem direção ficam fora do saldo e precisam de conferência.
     adjustment_movements = posted.filter(
         movement_type=FinancialMovement.MovementType.ADJUSTMENT,
+        adjustment_direction__isnull=True,
     )
     adjustment_count = adjustment_movements.count()
     adjustment_rows = list(adjustment_movements.select_related("account").order_by("-competence_date", "-created_at")[:5])
@@ -485,10 +499,14 @@ def financial_report_snapshot(user, year, month):
     }
 
 
-def _movement_direction(movement_type):
+def _movement_direction(movement_type, adjustment_direction=None):
     if movement_type in (FinancialMovement.MovementType.INCOME, FinancialMovement.MovementType.REFUND):
         return "in"
     if movement_type == FinancialMovement.MovementType.ADJUSTMENT:
+        if adjustment_direction == FinancialMovement.AdjustmentDirection.INCREASE:
+            return "in"
+        if adjustment_direction == FinancialMovement.AdjustmentDirection.DECREASE:
+            return "out"
         return "neutral"
     return "out"
 
@@ -551,7 +569,7 @@ def _pending_entries(user, as_of, horizon):
             continue
         entries.append(_obligation_entry(
             "movement", movement.get_movement_type_display(), movement.description, entry_date,
-            movement.amount, _movement_direction(movement.movement_type),
+            movement.amount, _movement_direction(movement.movement_type, movement.adjustment_direction),
             movement.get_status_display(), movement_subtitle(movement),
             reverse("movement_edit", args=[movement.pk]), as_of,
         ))
@@ -562,7 +580,7 @@ def _pending_entries(user, as_of, horizon):
             status__in=POSTED_STATUSES,
             settlement_date__isnull=True,
         )
-        .exclude(movement_type=FinancialMovement.MovementType.ADJUSTMENT)
+        .exclude(movement_type=FinancialMovement.MovementType.ADJUSTMENT, adjustment_direction__isnull=True)
         .exclude(debt_payment__isnull=False)
         .exclude(goal_contribution__isnull=False)
         .select_related("account", "category", "destination_account")
@@ -573,7 +591,7 @@ def _pending_entries(user, as_of, horizon):
             continue
         entries.append(_obligation_entry(
             "unsettled", "Sem liquidação", movement.description, entry_date,
-            movement.amount, _movement_direction(movement.movement_type),
+            movement.amount, _movement_direction(movement.movement_type, movement.adjustment_direction),
             movement.get_status_display(), movement_subtitle(movement),
             reverse("movement_edit", args=[movement.pk]), as_of,
         ))
@@ -731,14 +749,17 @@ def account_reconciliation(user, as_of=None):
         settlement_date__lte=as_of,
     ).select_related("account", "destination_account")
     for movement in movements.iterator():
-        if movement.movement_type == FinancialMovement.MovementType.ADJUSTMENT:
-            continue
         account = accounts_by_id.get(movement.account_id)
         if account and movement.settlement_date > account.opening_date:
             if movement.movement_type in (FinancialMovement.MovementType.INCOME, FinancialMovement.MovementType.REFUND):
                 entries_total[account.pk] += movement.amount
             elif movement.movement_type in (FinancialMovement.MovementType.EXPENSE, FinancialMovement.MovementType.TRANSFER):
                 exits_total[account.pk] += movement.amount
+            elif movement.movement_type == FinancialMovement.MovementType.ADJUSTMENT:
+                if movement.adjustment_direction == FinancialMovement.AdjustmentDirection.INCREASE:
+                    entries_total[account.pk] += movement.amount
+                elif movement.adjustment_direction == FinancialMovement.AdjustmentDirection.DECREASE:
+                    exits_total[account.pk] += movement.amount
         destination = accounts_by_id.get(movement.destination_account_id)
         if (
             movement.movement_type == FinancialMovement.MovementType.TRANSFER
@@ -816,9 +837,11 @@ def _months_ending(year, month, count):
 
 
 def _delta_percent(current, previous):
-    if not previous:
+    # Base zero ou negativa não produz percentual interpretável (ex.: resultado
+    # anterior negativo): a tela mostra "—" em vez de um número distorcido.
+    if not previous or previous <= ZERO:
         return None
-    return round(float((current - previous) * 100 / abs(previous)), 1)
+    return round(float((current - previous) * 100 / previous), 1)
 
 
 def monthly_series(user, year, month, months=12, account=None, card=None, category=None):

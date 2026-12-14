@@ -1,5 +1,21 @@
 # Changelog
 
+## [Não publicado] — 2026-12-14 (Correções da rodada QA de usuário novo)
+
+### Corrigido
+
+- **Totais de movimentações (F02):** somas do filtro excluem cancelados e, sem filtro de situação, contam só realizados; previstos/pendentes só somam quando filtrados pela situação.
+- **Limites (F03):** compra pré-paga realizada acima do saldo na data e compra de crédito que estoura o limite (uso aberto + compra) são recusadas com explicação do valor excedido.
+- **Ajuste de saldo com direção (F04):** novo campo `adjustment_direction` (aumenta/reduz) aplicado a saldo atual, projeção, conciliação e pendências; ajustes antigos sem direção seguem sinalizados no painel até serem editados. Migração `0022`.
+- **Auditoria de contas (F05):** criação, edição e ativação/desativação de conta geram `FinancialAccountAudit` (migração `0022`), com página de histórico por conta.
+- **Cadastros inativos e exclusão de conta (F06):** conta, categoria e cartão inativos podem ser editados; “Meu cadastro” ganhou exclusão da própria conta com confirmação por senha (exporte antes).
+- **Desfazer do Lançar por texto (F07):** o painel recupera a última movimentação por conversa direto do banco quando não há ação na sessão (nova sessão após logout).
+- **Gráficos (F08):** variação percentual não é calculada sobre base zero/negativa (mostra “—”).
+- **Período inválido e 404 (F09):** `?mes=13`/`abc` exibe aviso e cai para o mês atual; página 404 própria em português.
+- **Textos (F10):** uma única mensagem para transferência inválida; erros de força de senha no campo Senha; tipo da importação em português na prévia; concordância “Saldo inicial registrado”.
+- **Legibilidade (F11):** cinzas auxiliares escuros para contraste AA, alvos de toque de 44 px (menu, voz, botões primários), toast abaixo do cabeçalho e rótulo junto ao select nos filtros de Gráficos.
+- Testes: `dashboard/tests/test_qa_correcoes.py` (17). Suíte completa: **129 testes aprovados**.
+
 ## [Não publicado] — 2026-12-14 (Cron das recorrências e matriz mobile)
 
 ### Adicionado

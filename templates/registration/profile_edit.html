@@ -11,6 +11,14 @@
       <div class="form-grid">{% for field in form %}<div class="form-field{% if field.name == 'email' %} full-width{% endif %}"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% if field.help_text %}<small>{{ field.help_text }}</small>{% endif %}{% for error in field.errors %}<span class="field-error">{{ error }}</span>{% endfor %}</div>{% endfor %}</div>
       <div class="form-actions"><a class="secondary-link" href="{% url 'password_change' %}">Alterar senha</a><button class="primary-button" type="submit">Salvar cadastro</button></div>
     </form></section>
+    <section class="panel form-panel" aria-label="Excluir conta">
+      <h2>Excluir minha conta</h2>
+      <p class="welcome-copy">Apaga definitivamente seu usuário e todos os seus registros financeiros. Antes de excluir, use <a href="{% url 'data_export' %}">Exportar dados</a> se quiser guardar uma cópia. Esta ação não pode ser desfeita.</p>
+      <form method="post" action="{% url 'account_self_delete' %}" onsubmit="return confirm('Excluir sua conta e todos os seus dados? Esta ação não pode ser desfeita.');">{% csrf_token %}
+        <div class="form-field"><label for="id_delete_password">Confirme sua senha</label><input type="password" name="password" id="id_delete_password" required autocomplete="current-password"></div>
+        <div class="form-actions"><button class="primary-button danger-button" type="submit">Excluir minha conta</button></div>
+      </form>
+    </section>
   </main>
 </div>
 {% endblock %}

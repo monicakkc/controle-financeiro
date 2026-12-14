@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% load formatting %}
+{% block title %}Histórico da conta · Organização Financeira{% endblock %}
+{% block body %}
+<div class="app-shell">
+  {% include "partials/sidebar.html" %}
+  <main class="main-content">
+    <header class="topbar"><span class="eyebrow">SEU ESPAÇO FINANCEIRO</span><div class="user-chip"><span class="avatar">{{ request.user.username|first|upper }}</span><span>{{ request.user.username }}</span></div></header>
+    <section class="welcome-row"><div><p class="eyebrow accent">RASTREABILIDADE</p><h1>Histórico da conta</h1><p class="welcome-copy">{{ account.name }} · {{ account.get_account_type_display }}</p></div><a class="secondary-link" href="{% url 'account_list' %}">Voltar às contas</a></section>
+    <section class="panel history-panel">
+      {% if entries %}<ol class="history-list">{% for entry in entries %}<li><div class="history-heading"><strong>{{ entry.get_action_display }}</strong><time>{{ entry.created_at|date:"d/m/Y H:i" }}</time></div>
+        {% if entry.before %}<details><summary>Ver estado anterior</summary><dl>{% for key, value in entry.before.items %}<div><dt>{{ key }}</dt><dd>{{ value|default:"—" }}</dd></div>{% endfor %}</dl></details>{% endif %}
+        {% if entry.after %}<details><summary>Ver estado salvo</summary><dl>{% for key, value in entry.after.items %}<div><dt>{{ key }}</dt><dd>{{ value|default:"—" }}</dd></div>{% endfor %}</dl></details>{% endif %}
+      </li>{% endfor %}</ol>{% else %}<div class="empty-state"><strong>Sem alterações registradas</strong><p>Cadastros anteriores a esta correção não têm histórico; novas alterações aparecerão aqui.</p></div>{% endif %}
+    </section>
+  </main>
+</div>
+{% endblock %}

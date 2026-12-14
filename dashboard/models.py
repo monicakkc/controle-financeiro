@@ -36,6 +36,28 @@ class FinancialAccount(models.Model):
         return self.name
 
 
+class FinancialAccountAudit(models.Model):
+    class Action(models.TextChoices):
+        CREATED = "created", "Criada"
+        UPDATED = "updated", "Alterada"
+        STATUS_CHANGED = "status_changed", "Situação alterada"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="financial_account_audit_entries")
+    account = models.ForeignKey(FinancialAccount, on_delete=models.CASCADE, related_name="audit_entries")
+    action = models.CharField(max_length=16, choices=Action.choices)
+    before = models.JSONField(null=True, blank=True)
+    after = models.JSONField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["account", "created_at"], name="idx_account_audit_account_time"),
+            models.Index(fields=["user", "created_at"], name="idx_account_audit_user_time"),
+        ]
+
+
 class Category(models.Model):
     class Kind(models.TextChoices):
         INCOME = "income", "Receita"
@@ -891,6 +913,10 @@ class FinancialMovement(models.Model):
         CONVERSATION = "conversation", "Conversa"
         IMPORT = "import", "Importação"
 
+    class AdjustmentDirection(models.TextChoices):
+        INCREASE = "increase", "Aumenta o saldo"
+        DECREASE = "decrease", "Reduz o saldo"
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="financial_movements")
     description = models.CharField(max_length=240)
@@ -899,6 +925,11 @@ class FinancialMovement(models.Model):
     amount = models.DecimalField(max_digits=14, decimal_places=2, validators=[MinValueValidator(Decimal("0.01"))])
     currency = models.CharField(max_length=3, default="BRL")
     movement_type = models.CharField(max_length=16, choices=MovementType.choices)
+    # Só vale para "Ajuste de saldo": diz se o ajuste aumenta ou reduz a conta.
+    # Legado (anterior a esta correção) pode ficar vazio nesses registros.
+    adjustment_direction = models.CharField(
+        max_length=16, choices=AdjustmentDirection.choices, null=True, blank=True
+    )
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.CONFIRMED)
     source = models.CharField(max_length=16, choices=Source.choices, default=Source.MANUAL)
     competence_date = models.DateField()
@@ -942,6 +973,10 @@ class FinancialMovement(models.Model):
             models.UniqueConstraint(
                 fields=["user", "external_source", "external_reference"], name="uq_movement_external_ref"
             ),
+            models.CheckConstraint(
+                condition=Q(movement_type="adjustment") | Q(adjustment_direction__isnull=True),
+                name="ck_movement_adjustment_direction_only",
+            ),
             models.UniqueConstraint(
                 fields=["recurring_movement", "competence_date"],
                 condition=Q(recurring_movement__isnull=False),
@@ -963,6 +998,11 @@ class FinancialMovement(models.Model):
                 errors["category"] = "Transferências próprias não são classificadas como receita ou despesa."
         elif self.destination_account_id:
             errors["destination_account"] = "Conta de destino só é usada em transferências próprias."
+
+        # A obrigatoriedade da direção no ajuste é exigida pelo formulário (para
+        # não duplicar a mensagem via full_clean); aqui só barramos o mal-uso.
+        if self.movement_type != self.MovementType.ADJUSTMENT and self.adjustment_direction:
+            errors["adjustment_direction"] = "A direção só vale para ajuste de saldo."
 
         if self.account_id and self.user_id and self.account.user_id != self.user_id:
             errors["account"] = "A conta deve pertencer ao mesmo usuário da movimentação."

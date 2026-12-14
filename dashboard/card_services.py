@@ -36,7 +36,7 @@ def installment_schedule(purchase_date, total_amount, installment_count):
     return schedule
 
 
-def prepaid_card_balance(card, as_of=None):
+def prepaid_card_balance(card, as_of=None, exclude_pk=None):
     from django.utils import timezone
 
     as_of = as_of or timezone.localdate()
@@ -46,6 +46,8 @@ def prepaid_card_balance(card, as_of=None):
         status=PrepaidCardEntry.Status.CONFIRMED,
         event_date__lte=as_of,
     )
+    if exclude_pk is not None:
+        entries = entries.exclude(pk=exclude_pk)
     opening = entries.filter(entry_type=PrepaidCardEntry.EntryType.OPENING).order_by("event_date").first()
     if opening:
         balance = opening.amount
