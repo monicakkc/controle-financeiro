@@ -462,3 +462,250 @@ tr.has-pending td {
 .danger-button:hover {
   background: #6e2431;
 }
+
+/* ===== Tema "Brasa & Corte" (visual apenas, 2026-12-14) =====
+   Paleta do site de referência: carvão quente escuro, creme #f4f1ec,
+   dourado #e5ad38 com texto vinho #471525, títulos serifados.
+   Nenhuma regra aqui altera fluxo, rotas ou comportamento. */
+body {
+  font-family: Inter, system-ui, -apple-system, "Segoe UI", Arial, sans-serif;
+  background:
+    radial-gradient(ellipse at 85% -10%, rgba(229, 173, 56, 0.10), transparent 45%),
+    var(--silk);
+}
+
+h1,
+h2,
+.brand,
+.summary-card strong,
+.month-result strong {
+  font-family: Fraunces, Georgia, "Times New Roman", serif;
+}
+
+/* Barra lateral escura, como o cabeçalho do site */
+.sidebar {
+  background: linear-gradient(180deg, #241a15 0%, #17110e 100%);
+  border-right: 1px solid #33251e;
+}
+
+.brand {
+  color: #f4f1ec;
+}
+
+.brand-mark {
+  background: #e5ad38;
+  color: #471525;
+  border-radius: 10px;
+}
+
+.brand-subtitle {
+  color: rgba(244, 241, 236, 0.55);
+}
+
+.nav-link {
+  color: rgba(244, 241, 236, 0.78);
+  border-radius: 12px;
+}
+
+.nav-link:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #f4f1ec;
+}
+
+.nav-link.active {
+  background: #e5ad38;
+  color: #471525;
+  font-weight: 700;
+}
+
+.nav-label {
+  color: rgba(229, 173, 56, 0.8);
+}
+
+.sidebar-bottom .account-link,
+.logout-button,
+.privacy-note {
+  color: rgba(244, 241, 236, 0.72);
+}
+
+.sidebar-bottom .account-link:hover {
+  color: #e5ad38;
+}
+
+.topbar {
+  border-bottom-color: var(--line);
+}
+
+/* Selo-pill dourado das aberturas de tela (como o selo do hero do site) */
+.welcome-row .eyebrow {
+  display: inline-block;
+  padding: 6px 12px;
+  border: 1px solid #ecd9a8;
+  border-radius: 999px;
+  background: #fbf0d2;
+  color: #7c5a10;
+  letter-spacing: 0.12em;
+}
+
+/* Botões: dourado com texto vinho, raio 12px */
+.primary-button,
+.primary-link {
+  background: #e5ad38;
+  color: #471525;
+  border-radius: 12px;
+  font-weight: 700;
+}
+
+.primary-button:hover,
+.primary-link:hover {
+  background: #d69f2e;
+}
+
+.secondary-button,
+.secondary-link {
+  background: #ffffff;
+  border: 1px solid #ddd3bf;
+  border-radius: 12px;
+  color: var(--ink);
+}
+
+.secondary-button:hover,
+.secondary-link:hover {
+  border-color: #e5ad38;
+  color: #471525;
+}
+
+/* Cards e painéis brancos, raio maior, sombra quente suave */
+.summary-card,
+.panel {
+  border: 1px solid #ece5d8;
+  border-radius: 16px;
+  box-shadow: 0 10px 30px rgba(71, 21, 37, 0.06);
+}
+
+.card-heading {
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.card-symbol {
+  border-radius: 10px;
+}
+
+/* Formulários com foco dourado */
+.form-field input,
+.form-field select,
+.form-field textarea,
+.filter-field input,
+.filter-field select,
+.period-filter select,
+.login-form input:not([type="hidden"]) {
+  border-radius: 12px;
+  border-color: #ddd3bf;
+}
+
+.form-field input:focus,
+.form-field select:focus,
+.form-field textarea:focus,
+.filter-field select:focus,
+.period-filter select:focus {
+  outline: none;
+  border-color: #c8912a;
+  box-shadow: 0 0 0 3px rgba(229, 173, 56, 0.35);
+}
+
+/* Selos de status como badges do site */
+.status-pill {
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+/* Tabelas: cabeçalho miúdo espaçado e linha quente no hover */
+thead th {
+  color: #8a7f72;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+tbody tr:hover {
+  background: #faf6ee;
+}
+
+/* Toasts combinando com os cards */
+.flash-message {
+  border-radius: 12px;
+}
+
+/* Login escuro, como o hero do site */
+.login-page {
+  background:
+    radial-gradient(ellipse at 25% 15%, rgba(229, 173, 56, 0.16), transparent 45%),
+    linear-gradient(160deg, #221812 0%, #120d0a 65%);
+}
+
+.login-card {
+  background: #1e1611;
+  border: 1px solid rgba(244, 241, 236, 0.14);
+  border-radius: 20px;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.45);
+  color: #f4f1ec;
+}
+
+.login-card h1 {
+  color: #f4f1ec;
+}
+
+.login-intro {
+  color: rgba(244, 241, 236, 0.72);
+}
+
+.login-form label {
+  color: rgba(244, 241, 236, 0.82);
+}
+
+.login-form input:not([type="hidden"]) {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(244, 241, 236, 0.18);
+  color: #f4f1ec;
+}
+
+.login-form input:not([type="hidden"]):focus {
+  outline: none;
+  border-color: #e5ad38;
+  box-shadow: 0 0 0 3px rgba(229, 173, 56, 0.35);
+}
+
+.login-footnote {
+  color: rgba(244, 241, 236, 0.55);
+}
+
+.login-card .brand {
+  color: #f4f1ec;
+}
+
+.login-card a {
+  color: #e5ad38;
+}
+
+.login-card a:hover {
+  color: #f4c95e;
+}
+
+/* O botão de exclusão continua vermelho apesar do dourado primário */
+.primary-button.danger-button {
+  background: #8f2f3e;
+  color: #ffffff;
+}
+
+.primary-button.danger-button:hover {
+  background: #6e2431;
+}
+
+.avatar {
+  background: #fbf0d2;
+  color: #471525;
+}
