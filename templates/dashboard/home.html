@@ -10,15 +10,7 @@
       <span class="eyebrow">{% now "l, d F Y" as today_label %}{{ today_label|upper }}</span>
       <div class="user-chip"><span class="avatar">{{ request.user.username|first|upper }}</span><span>{{ request.user.username }}</span></div>
     </header>
-    <section class="ai-capture-panel" id="lancar-por-texto" aria-labelledby="ai-capture-title">
-      <div class="ai-capture-heading"><div><p class="eyebrow accent">REGISTRO RÁPIDO</p><h2 id="ai-capture-title">Lançar por texto</h2><p>Escreva ou dite uma receita, despesa, transferência ou compra no cartão. Confira a prévia antes de salvar.</p></div><span class="ai-capture-mark" aria-hidden="true">✦</span></div>
-      <form method="post" action="{% url 'conversation_entry' %}" class="ai-capture-form">{% csrf_token %}
-        <div class="form-field"><label class="sr-only" for="{{ conversation_form.text.id_for_label }}">{{ conversation_form.text.label }}</label>{{ conversation_form.text }}</div>
-        <div class="ai-capture-actions"><div class="voice-controls"><button class="secondary-button" id="voice-toggle" type="button" disabled>🎙 Ditar</button><button class="secondary-button" id="voice-install" type="button" hidden>Baixar pacote pt-BR</button></div><button class="primary-button" type="submit">Revisar lançamento</button></div>
-        <p class="voice-status" id="voice-status" role="status" aria-live="polite">Ditado local verificando disponibilidade…</p>
-        <small class="ai-capture-privacy">O texto é interpretado no servidor da sua rede. Quando disponível, o áudio é transcrito no dispositivo pelo navegador.</small>
-      </form>
-    </section>
+
     <section class="welcome-row">
       <div><p class="eyebrow accent">SEU DINHEIRO, COM CLAREZA</p><h1>Visão do mês</h1><p class="welcome-copy">Um lugar tranquilo para entender o agora e planejar o que vem pela frente.</p></div>
       <form class="month-picker" method="get" aria-label="Selecionar mês do resumo">
@@ -33,9 +25,6 @@
       </form>
     </section>
 
-    {% if last_conversation_action %}
-    <section class="panel" style="margin-bottom:16px"><div class="panel-heading"><div><h2>Último lançamento por texto</h2><p>{{ last_conversation_action.kind_label }}: {{ last_conversation_action.description }}</p></div><form method="post" action="{% url 'conversation_undo' %}">{% csrf_token %}<button class="secondary-link danger-action" type="submit">Desfazer</button></form></div></section>
-    {% endif %}
     <section class="summary-grid dashboard-summary-grid" aria-label="Resumo financeiro">
       <article class="summary-card"><div class="card-heading"><span>Receitas realizadas</span><span class="card-symbol green">↗</span></div><strong>R$ {{ income|brl }}</strong><span class="card-foot">Por competência · {{ period_label }}</span></article>
       <article class="summary-card"><div class="card-heading"><span>Despesas líquidas</span><span class="card-symbol burgundy">↘</span></div><strong>R$ {{ expenses|brl }}</strong><span class="card-foot">Inclui compras de cartão realizadas · {{ period_label }}</span></article>
@@ -44,6 +33,21 @@
       <article class="summary-card"><div class="card-heading"><span>{% if is_projection %}Saldo projetado{% else %}Saldo no fim do período{% endif %}</span><span class="card-symbol honey">↗</span></div><strong>R$ {{ projected_consolidated_balance|brl }}</strong><span class="card-foot">Até {{ projection_through_date|date:"d/m/Y" }} · {{ period_label }}</span></article>
       <article class="summary-card"><div class="card-heading"><span>Pendências</span><span class="card-symbol burgundy">⚑</span></div><strong>{{ pending_count }} {% if pending_count == 1 %}item{% else %}itens{% endif %}</strong><span class="card-foot">Vencidas: R$ {{ pending_overdue_total|brl }} · <a class="text-link" href="{% url 'pending_obligations' %}">Ver pendências</a></span></article>
     </section>
+
+    <details class="ai-capture-panel collapsible-panel" id="lancar-por-texto" open>
+      <summary class="ai-capture-heading collapsible-heading"><div><p class="eyebrow accent">REGISTRO RÁPIDO</p><h2 id="ai-capture-title">Lançar por texto</h2><p>Escreva ou dite uma receita, despesa, transferência ou compra no cartão. Confira a prévia antes de salvar.</p></div><span class="ai-capture-mark" aria-hidden="true">✦</span></summary>
+      <form method="post" action="{% url 'conversation_entry' %}" class="ai-capture-form">{% csrf_token %}
+        <div class="form-field"><label class="sr-only" for="{{ conversation_form.text.id_for_label }}">{{ conversation_form.text.label }}</label>{{ conversation_form.text }}</div>
+        <div class="ai-capture-actions"><div class="voice-controls"><button class="secondary-button" id="voice-toggle" type="button" disabled>🎙 Ditar</button><button class="secondary-button" id="voice-install" type="button" hidden>Baixar pacote pt-BR</button></div><button class="primary-button" type="submit">Revisar lançamento</button></div>
+        <p class="voice-status" id="voice-status" role="status" aria-live="polite">Ditado local verificando disponibilidade…</p>
+        <small class="ai-capture-privacy">O texto é interpretado no servidor da sua rede. Quando disponível, o áudio é transcrito no dispositivo pelo navegador.</small>
+      </form>
+    </details>
+
+    {% if last_conversation_action %}
+    <section class="panel" style="margin-bottom:16px"><div class="panel-heading"><div><h2>Último lançamento por texto</h2><p>{{ last_conversation_action.kind_label }}: {{ last_conversation_action.description }}</p></div><form method="post" action="{% url 'conversation_undo' %}">{% csrf_token %}<button class="secondary-link danger-action" type="submit">Desfazer</button></form></div></section>
+    {% endif %}
+
 
     <section class="content-grid">
       <article class="panel chart-panel">
@@ -68,13 +72,13 @@
         </div>{% endif %}
       </article>
     </section>
-    <section class="panel table-panel">
-      <div class="panel-heading"><div><h2>Itens considerados no saldo do período</h2><p>{% if is_projection %}Valores após {{ as_of|date:"d/m/Y" }} até {{ projection_through_date|date:"d/m/Y" }}{% else %}Saldo observado ao fim do período encerrado{% endif %}</p></div></div>
-      {% if projection_events %}<div class="table-scroll"><table><caption class="sr-only">Itens considerados no saldo do período</caption><thead><tr><th scope="col">Data estimada</th><th scope="col">Conta</th><th scope="col">Item</th><th scope="col">Origem</th><th scope="col" class="numeric">Impacto</th></tr></thead><tbody>
+    <details class="panel table-panel collapsible-panel" open>
+      <summary class="panel-heading collapsible-heading"><div><h2>O que entra e sai até o fim do período</h2><p>{% if is_projection %}Valores após {{ as_of|date:"d/m/Y" }} até {{ projection_through_date|date:"d/m/Y" }}{% else %}Saldo observado ao fim do período encerrado{% endif %}</p></div></summary>
+      {% if projection_events %}<div class="table-scroll"><table><caption class="sr-only">O que entra e sai até o fim do período</caption><thead><tr><th scope="col">Data estimada</th><th scope="col">Conta</th><th scope="col">Item</th><th scope="col">Origem</th><th scope="col" class="numeric">Impacto</th></tr></thead><tbody>
         {% for event in projection_events %}<tr><td>{{ event.date|date:"d/m/Y" }}</td><td>{{ event.account.name }}</td><td class="table-primary">{{ event.description }}</td><td>{{ event.label }}</td><td class="numeric">{% if event.change < 0 %}−{% else %}+{% endif %} R$ {{ event.display_change|brl }}</td></tr>{% endfor %}
       </tbody></table></div>{% else %}<div class="empty-state compact-empty"><strong>{% if is_projection %}Nenhum lançamento futuro nesse período{% else %}Este período já terminou{% endif %}</strong><p>{% if is_projection %}Movimentações previstas, pendentes e faturas futuras aparecerão aqui.{% else %}O saldo no fim do mês considera somente entradas, saídas e pagamentos efetivados até aquela data.{% endif %}</p></div>{% endif %}
       <div class="panel-note">Datas de movimentações sem liquidação são estimadas pela data de vencimento ou competência. Faturas ainda em formação usam o total projetado e podem mudar até o fechamento.</div>
-    </section>
+    </details>
     <footer class="page-footer">Organização Financeira Pessoal <span>·</span> Uma etapa de cada vez</footer>
   </main>
 </div>

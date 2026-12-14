@@ -7,9 +7,24 @@
     <header class="topbar"><span class="eyebrow">SEU ESPAÇO FINANCEIRO</span><div class="user-chip"><span class="avatar">{{ request.user.username|first|upper }}</span><span>{{ request.user.username }}</span></div></header>
     <section class="welcome-row"><div><p class="eyebrow accent">REGISTROS · MOVIMENTAÇÕES</p><h1>{% if movement %}Editar movimentação{% else %}Novo registro{% endif %}</h1><p class="welcome-copy">Previsto e realizado ficam identificados separadamente.</p></div></section>
     <section class="panel form-panel"><form method="post" novalidate>{% csrf_token %}{% include "partials/form_errors.html" %}
-      <div class="form-grid">{% for field in form %}<div class="form-field{% if field.name == 'description' %} full-width{% endif %}"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% if field.help_text %}<small>{{ field.help_text }}</small>{% endif %}{% for error in field.errors %}<span class="field-error">{{ error }}</span>{% endfor %}</div>{% endfor %}</div>
+      <div class="form-grid">{% for field in form %}<div class="form-field{% if field.name == 'description' %} full-width{% endif %}" data-field-name="{{ field.name }}"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% if field.help_text %}<small>{{ field.help_text }}</small>{% endif %}{% for error in field.errors %}<span class="field-error">{{ error }}</span>{% endfor %}</div>{% endfor %}</div>
       <div class="form-actions"><a class="secondary-link" href="{% url 'movement_list' %}">Voltar</a><button class="primary-button" type="submit">{% if movement %}Salvar alterações{% else %}Salvar movimentação{% endif %}</button></div>
     </form></section>
+    <script>
+      (() => {
+        const type = document.querySelector('select[name="movement_type"]');
+        if (!type) return;
+        const wrappers = {};
+        document.querySelectorAll("[data-field-name]").forEach((w) => { wrappers[w.dataset.fieldName] = w; });
+        const apply = () => {
+          if (wrappers.destination_account) wrappers.destination_account.style.display = type.value === "transfer" ? "" : "none";
+          if (wrappers.adjustment_direction) wrappers.adjustment_direction.style.display = type.value === "adjustment" ? "" : "none";
+          if (wrappers.category) wrappers.category.style.display = type.value === "transfer" ? "none" : "";
+        };
+        type.addEventListener("change", apply);
+        apply();
+      })();
+    </script>
   </main>
 </div>
 {% endblock %}

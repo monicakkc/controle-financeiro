@@ -1,5 +1,16 @@
 # Changelog
 
+## [Não publicado] — 2026-12-14 (Usabilidade: menu enxuto e telas)
+
+### Alterado
+
+- **Menu lateral simplificado (Opção A):** de 22 links para CTA “+ Lançar” + Visão do mês + 5 grupos recolhíveis (Movimentações, Cartões, Planejamento, Acompanhar, Cadastros e dados); renomeações para desambiguar (“Lançamentos recorrentes”, “Orçamento recorrente”, “Pré-pagos”); “Alterar senha” saiu do menu (já existe em Meu cadastro). Nenhuma URL mudou.
+- **Painel:** KPIs antes da caixa de lançamento por texto; texto recolhível no celular; Resultado e Saldo projetado destacados com anel dourado; “Itens considerados…” virou “O que entra e sai até o fim do período”, recolhível no celular.
+- **Barra inferior mobile:** Início · Lançamentos · ＋ Lançar · Cartões · Mais (abre a gaveta), só em telas ≤900 px e somente logado.
+- **Formulários:** campos condicionais por tipo em movimentações (destino/direção/categoria) e no pré-pago (conta/categoria por operação), por apresentação apenas — mesmo POST.
+- **Importação:** indicador de etapas 1 Arquivo → 2 Mapear colunas → 3 Revisar e confirmar.
+- Avaliação completa em `docs/AVALIACAO_USABILIDADE_2026-12-14.md`.
+
 ## [Não publicado] — 2026-12-14 (Correções da rodada QA de usuário novo)
 
 ### Corrigido

@@ -15,6 +15,15 @@
   <a class="skip-link" href="#main-content">Pular para o conteúdo</a>
   {% if messages %}<div class="flash-list" aria-live="polite">{% for message in messages %}<div class="flash-message">{{ message }}</div>{% endfor %}</div>{% endif %}
   {% block body %}{% endblock %}
+  {% if request.user.is_authenticated %}
+  <nav class="mobile-tabbar" aria-label="Navegação rápida">
+    <a href="{% url 'dashboard' %}"{% if request.resolver_match.url_name == 'dashboard' %} class="active" aria-current="page"{% endif %}><span aria-hidden="true">◷</span>Início</a>
+    <a href="{% url 'movement_list' %}"{% if request.resolver_match.url_name in "movement_list movement_create movement_edit movement_history" %} class="active" aria-current="page"{% endif %}><span aria-hidden="true">↕</span>Lançamentos</a>
+    <a class="tab-cta" href="{% url 'dashboard' %}#lancar-por-texto" aria-label="Lançar lançamento">＋</a>
+    <a href="{% url 'card_transaction_list' %}"{% if request.resolver_match.url_name in "card_transaction_list card_transaction_create card_transaction_edit card_invoice_list" %} class="active" aria-current="page"{% endif %}><span aria-hidden="true">▣</span>Cartões</a>
+    <button type="button" data-nav-toggle aria-expanded="false"><span aria-hidden="true">☰</span>Mais</button>
+  </nav>
+  {% endif %}
   <script>
     (() => {
       const main = document.querySelector("main.main-content, main");
@@ -56,6 +65,26 @@
       sidebar.querySelectorAll("a").forEach((link) => link.addEventListener("click", () => setOpen(false)));
       document.addEventListener("keydown", (event) => {
         if (event.key === "Escape") setOpen(false);
+      });
+
+      // Painéis recolhíveis: fechados no celular (números primeiro), abertos no desktop.
+      const collapsibles = document.querySelectorAll("details.collapsible-panel");
+      if (window.matchMedia("(max-width: 700px)").matches && !location.hash.includes("lancar-por-texto")) {
+        collapsibles.forEach((panel) => panel.removeAttribute("open"));
+      }
+      document.querySelectorAll('a[href$="#lancar-por-texto"]').forEach((link) => {
+        link.addEventListener("click", () => {
+          const target = document.getElementById("lancar-por-texto");
+          if (target) target.setAttribute("open", "");
+        });
+      });
+
+      // Botão "Mais" da barra inferior abre/fecha a mesma gaveta do menu.
+      document.querySelectorAll("[data-nav-toggle]").forEach((button) => {
+        button.addEventListener("click", () => {
+          const open = shell.classList.toggle("nav-open");
+          document.querySelectorAll(".mobile-menu, [data-nav-toggle]").forEach((b) => b.setAttribute("aria-expanded", String(open)));
+        });
       });
     })();
 
