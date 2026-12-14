@@ -13,6 +13,7 @@ A tela inicial funciona como um resumo do seu momento financeiro:
 - **Saldo de cada conta** hoje e a previsão até o fim do mês.
 - **Aviso de saldo negativo**, quando as contas ou as previsões indicam que o dinheiro não vai cobrir os compromissos.
 - **Movimentações do mês** em um só painel.
+- **Pendências** em um cartão próprio: quantos itens estão vencidos ou vencendo e quanto falta pagar (com contador também no menu lateral).
 - **Atalho para lançar** uma despesa ou receita sem sair da tela.
 
 Dá para navegar entre meses e comparar o que foi planejado com o que realmente aconteceu.
@@ -34,6 +35,10 @@ O coração do sistema: cada entrada e saída de dinheiro, com:
 - cancelamento sem apagar o registro — o histórico financeiro continua confiável.
 
 A lista é paginada, então continua rápida mesmo com anos de lançamentos. Também há busca por texto e filtros por tipo, conta, categoria, situação, origem e período, com os totais do filtro já calculados.
+
+## Pendências
+
+Uma tela para responder “o que vence agora?”: movimentações previstas/pendentes e sem liquidação, faturas abertas, parcelas de dívidas, aportes de objetivos e importações aguardando revisão — além dos alertas de orçamento acima de 100% e de saldo projetado negativo. Cada item tem atalho para o registro de origem, e há uma tabela de conciliação por conta (saldo inicial + entradas − saídas = saldo final, com os itens pendentes destacados).
 
 ## Contas e categorias
 

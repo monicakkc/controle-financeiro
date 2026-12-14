@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% load formatting %}
+{% block title %}Pendências · Organização Financeira{% endblock %}
+{% block body %}
+<div class="app-shell">
+  {% include "partials/sidebar.html" %}
+  <main class="main-content">
+    <header class="topbar"><span class="eyebrow">SEU ESPAÇO FINANCEIRO</span><div class="user-chip"><span class="avatar">{{ request.user.username|first|upper }}</span><span>{{ request.user.username }}</span></div></header>
+    <section class="welcome-row"><div><p class="eyebrow accent">ACOMPANHAR</p><h1>Pendências</h1><p class="welcome-copy">O que vence agora e o que ainda está pendente, em um só lugar. Cada item leva ao registro de origem.</p></div></section>
+
+    <form class="period-filter pending-filters" method="get" aria-label="Filtrar pendências por período">
+      <label for="days">Período</label>
+      <select id="days" name="dias">{% for option in day_options %}<option value="{{ option }}"{% if option == days %} selected{% endif %}>Próximos {{ option }} dias</option>{% endfor %}</select>
+      <label for="only-overdue"><input type="checkbox" id="only-overdue" name="vencidas" value="1"{% if only_overdue %} checked{% endif %}> Somente vencidas</label>
+      <button class="secondary-link" type="submit">Ver período</button>
+      <a class="secondary-link" href="{% url 'pending_obligations' %}">Limpar</a>
+    </form>
+
+    <section class="summary-grid budget-summary" aria-label="Resumo das pendências">
+      <article class="summary-card"><div class="card-heading"><span>Vencidas</span><span class="card-symbol burgundy">⚑</span></div><strong>{{ result.overdue_count }}</strong><span class="card-foot">A pagar vencido: R$ {{ result.overdue_total|brl }}</span></article>
+      <article class="summary-card"><div class="card-heading"><span>Vencem em até 7 dias</span><span class="card-symbol honey">◷</span></div><strong>{{ result.due_7_count }}</strong><span class="card-foot">Itens com vencimento próximo</span></article>
+      <article class="summary-card"><div class="card-heading"><span>A pagar no período</span><span class="card-symbol burgundy">−</span></div><strong>R$ {{ result.payable_total|brl }}</strong><span class="card-foot">Despesas, faturas, dívidas e aportes</span></article>
+      <article class="summary-card"><div class="card-heading"><span>A receber no período</span><span class="card-symbol green">＋</span></div><strong>R$ {{ result.receivable_total|brl }}</strong><span class="card-foot">Receitas previstas ou pendentes</span></article>
+    </section>
+
+    <section class="panel table-panel">
+      {% if entries %}
+      <div class="table-scroll"><table><caption class="sr-only">Pendências encontradas</caption><thead><tr><th scope="col">Data</th><th scope="col">Tipo</th><th scope="col">Item</th><th scope="col">Alerta</th><th scope="col" class="numeric">Valor</th><th scope="col">Ação</th></tr></thead><tbody>
+      {% for entry in entries %}
+      <tr>
+        <td>{{ entry.date|date:"d/m/Y" }}</td>
+        <td>{{ entry.kind_label }}</td>
+        <td><span class="table-primary">{{ entry.title }}</span>{% if entry.subtitle %}<br><small>{{ entry.subtitle }}</small>{% endif %}</td>
+        <td><span class="status-pill alert-{{ entry.alert }}">{{ entry.alert_label }}</span></td>
+        <td class="numeric {% if entry.direction == 'in' %}amount-in{% elif entry.direction == 'out' %}amount-out{% endif %}">{% if entry.kind == 'import_review' %}{{ entry.amount }} linha{{ entry.amount|pluralize }}{% else %}{% if entry.direction == 'out' %}−{% elif entry.direction == 'in' %}＋{% endif %} R$ {{ entry.amount|brl }}{% endif %}</td>
+        <td><div class="row-actions"><a href="{{ entry.url }}">Abrir</a></div></td>
+      </tr>
+      {% endfor %}
+      </tbody></table></div>
+      {% else %}
+      <div class="empty-state"><span class="empty-state-icon">✓</span><strong>{% if only_overdue %}Nenhuma pendência vencida{% else %}Nada pendente neste período{% endif %}</strong><p>{% if only_overdue %}Não há itens vencidos em aberto. Remova o filtro para ver os próximos vencimentos.{% else %}Movimentações, faturas, dívidas, aportes e importações estão em dia no período selecionado.{% endif %}</p></div>
+      {% endif %}
+    </section>
+
+    <section class="panel table-panel" style="margin-top:18px">
+      <div class="panel-heading" style="padding:18px 20px 4px"><div><h2>Conciliação por conta</h2><p>Saldo inicial + entradas − saídas = saldo final em {{ as_of|date:"d/m/Y" }}</p></div></div>
+      {% if reconciliation_rows %}
+      <div class="table-scroll"><table><caption class="sr-only">Conciliação por conta</caption><thead><tr><th scope="col">Conta</th><th scope="col" class="numeric">Saldo inicial</th><th scope="col" class="numeric">Entradas</th><th scope="col" class="numeric">Saídas</th><th scope="col" class="numeric">Saldo final</th><th scope="col">Pendentes</th></tr></thead><tbody>
+      {% for row in reconciliation_rows %}
+      <tr{% if row.pending_count %} class="has-pending"{% endif %}>
+        <td class="table-primary">{{ row.account.name }}</td>
+        <td class="numeric">R$ {{ row.opening|brl }}</td>
+        <td class="numeric amount-in">＋ R$ {{ row.entries|brl }}</td>
+        <td class="numeric amount-out">− R$ {{ row.exits|brl }}</td>
+        <td class="numeric table-primary">R$ {{ row.balance|brl }}</td>
+        <td>{% if row.pending_count %}{{ row.pending_count }} {% if row.pending_count == 1 %}item{% else %}itens{% endif %} · R$ {{ row.pending_total|brl }}{% else %}—{% endif %}</td>
+      </tr>
+      {% endfor %}
+      </tbody></table></div>
+      {% else %}
+      <div class="empty-state"><strong>Nenhuma conta ativa</strong><p>Cadastre uma conta para ver a conciliação.</p></div>
+      {% endif %}
+      <p class="budget-footnote" style="padding:0 20px 14px">Entradas e saídas são os valores já liquidados até {{ as_of|date:"d/m/Y" }}, incluindo pagamentos de fatura e recargas pré-pagas nas saídas. Ajustes de saldo ficam fora da conta, como no painel. Linhas destacadas têm movimentações previstas ou pendentes.</p>
+    </section>
+  </main>
+</div>
+{% endblock %}
