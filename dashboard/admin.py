@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import CardInvoice, CardInvoiceAudit, CardInvoiceLine, CardInvoicePayment, CardInvoicePaymentAudit, CardPurchase, CardPurchaseAudit, CardTransaction, CardTransactionAudit, Category, CsvImportBatch, Debt, DebtAudit, DebtPayment, DebtPaymentAudit, FinancialAccount, FinancialGoal, GoalContribution, GoalContributionAudit, FinancialMovement, FinancialMovementAudit, PaymentCard, PrepaidCardEntry, PrepaidCardEntryAudit
+from .models import CardInvoice, CardInvoiceAudit, CardInvoiceLine, CardInvoicePayment, CardInvoicePaymentAudit, CardPurchase, CardPurchaseAudit, CardTransaction, CardTransactionAudit, Category, CsvImportBatch, Debt, DebtAudit, DebtPayment, DebtPaymentAudit, FinancialAccount, FinancialGoal, GoalContribution, GoalContributionAudit, FinancialMovement, FinancialMovementAudit, PaymentCard, PrepaidCardEntry, PrepaidCardEntryAudit, RecurringMovement, RecurringMovementAudit
 
 
 class ReadOnlyModelAdmin(admin.ModelAdmin):
@@ -160,6 +160,20 @@ class CardInvoicePaymentAuditAdmin(ReadOnlyModelAdmin):
     list_display = ("created_at", "action", "payment", "user")
     list_filter = ("action", "created_at")
     readonly_fields = ("user", "payment", "action", "before", "after", "created_at")
+
+
+@admin.register(RecurringMovement)
+class RecurringMovementAdmin(ReadOnlyModelAdmin):
+    list_display = ("description", "movement_type", "amount", "day_of_month", "is_active", "start_date", "end_date")
+    list_filter = ("movement_type", "is_active")
+    search_fields = ("description",)
+
+
+@admin.register(RecurringMovementAudit)
+class RecurringMovementAuditAdmin(ReadOnlyModelAdmin):
+    list_display = ("created_at", "action", "recurring", "user")
+    list_filter = ("action", "created_at")
+    readonly_fields = ("user", "recurring", "action", "before", "after", "created_at")
 
 
 @admin.register(PaymentCard)

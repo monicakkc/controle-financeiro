@@ -78,6 +78,13 @@ from dashboard.views import (
     debt_payment_cancel,
     debt_payment_history,
     profile_edit,
+    recurring_create,
+    recurring_edit,
+    recurring_generate_month,
+    recurring_generate_next,
+    recurring_list,
+    recurring_stop,
+    recurring_toggle,
     user_register,
 )
 
@@ -206,6 +213,13 @@ urlpatterns = [
     path("movimentacoes/<uuid:movement_id>/cancelar/", movement_cancel, name="movement_cancel"),
     path("movimentacoes/<uuid:movement_id>/historico/", movement_history, name="movement_history"),
     path("pendencias/", pending_obligations_list, name="pending_obligations"),
+    path("recorrencias/", recurring_list, name="recurring_list"),
+    path("recorrencias/nova/", recurring_create, name="recurring_create"),
+    path("recorrencias/<uuid:recurring_id>/editar/", recurring_edit, name="recurring_edit"),
+    path("recorrencias/<uuid:recurring_id>/ativar/", recurring_toggle, name="recurring_toggle"),
+    path("recorrencias/<uuid:recurring_id>/encerrar/", recurring_stop, name="recurring_stop"),
+    path("recorrencias/<uuid:recurring_id>/gerar-proxima/", recurring_generate_next, name="recurring_generate_next"),
+    path("recorrencias/gerar-mes/", recurring_generate_month, name="recurring_generate_month"),
     path("", dashboard, name="dashboard"),
 ]
 

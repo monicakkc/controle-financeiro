@@ -1,8 +1,10 @@
 import uuid
+from calendar import monthrange
+from datetime import date
 from decimal import Decimal
 
 from django.conf import settings
-from django.core.validators import MinValueValidator
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.db.models import F, Q
 
@@ -909,6 +911,9 @@ class FinancialMovement(models.Model):
     original_movement = models.ForeignKey(
         "self", null=True, blank=True, on_delete=models.PROTECT, related_name="refunds"
     )
+    recurring_movement = models.ForeignKey(
+        "RecurringMovement", null=True, blank=True, on_delete=models.PROTECT, related_name="generated_movements"
+    )
     external_source = models.CharField(max_length=80, null=True, blank=True)
     external_reference = models.CharField(max_length=180, null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -935,6 +940,11 @@ class FinancialMovement(models.Model):
             ),
             models.UniqueConstraint(
                 fields=["user", "external_source", "external_reference"], name="uq_movement_external_ref"
+            ),
+            models.UniqueConstraint(
+                fields=["recurring_movement", "competence_date"],
+                condition=Q(recurring_movement__isnull=False),
+                name="uq_recurring_competence",
             ),
         ]
 
@@ -1033,4 +1043,119 @@ class FinancialMovementAudit(models.Model):
         indexes = [
             models.Index(fields=["movement", "created_at"], name="idx_audit_move_created"),
             models.Index(fields=["user", "created_at"], name="idx_audit_user_created"),
+        ]
+
+
+class RecurringMovement(models.Model):
+    """Regra de receita/despesa/transferência mensal que gera movimentos previstos."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="recurring_movements")
+    description = models.CharField(max_length=240)
+    movement_type = models.CharField(
+        max_length=16,
+        choices=[
+            (FinancialMovement.MovementType.INCOME, "Receita"),
+            (FinancialMovement.MovementType.EXPENSE, "Despesa"),
+            (FinancialMovement.MovementType.TRANSFER, "Transferência própria"),
+        ],
+    )
+    amount = models.DecimalField(max_digits=14, decimal_places=2, validators=[MinValueValidator(Decimal("0.01"))])
+    account = models.ForeignKey(FinancialAccount, on_delete=models.PROTECT, related_name="recurring_movements")
+    destination_account = models.ForeignKey(
+        FinancialAccount, null=True, blank=True, on_delete=models.PROTECT, related_name="recurring_incoming"
+    )
+    category = models.ForeignKey(
+        Category, null=True, blank=True, on_delete=models.PROTECT, related_name="recurring_movements"
+    )
+    day_of_month = models.PositiveSmallIntegerField(
+        validators=[MinValueValidator(1), MaxValueValidator(31)]
+    )
+    start_date = models.DateField()
+    end_date = models.DateField(null=True, blank=True)
+    is_active = models.BooleanField(default=True)
+    note = models.CharField(max_length=240, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["description"]
+        constraints = [
+            models.CheckConstraint(condition=Q(amount__gt=0), name="ck_recurring_amount_positive"),
+            models.CheckConstraint(
+                condition=Q(day_of_month__gte=1, day_of_month__lte=31), name="ck_recurring_day_range"
+            ),
+            models.CheckConstraint(
+                condition=Q(end_date__isnull=True) | Q(end_date__gte=models.F("start_date")),
+                name="ck_recurring_end_after_start",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    (
+                        Q(movement_type="transfer", account__isnull=False, destination_account__isnull=False)
+                        & ~Q(account=models.F("destination_account"))
+                    )
+                    | (~Q(movement_type="transfer") & Q(destination_account__isnull=True))
+                ),
+                name="ck_recurring_transfer_accounts",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["user", "is_active", "day_of_month"], name="idx_recurring_user_active"),
+            models.Index(fields=["user", "start_date"], name="idx_recurring_user_start"),
+        ]
+
+    def competence_in(self, year, month):
+        """Data de competência do mês, ajustando dias inexistentes ao fim do mês."""
+        last_day = monthrange(year, month)[1]
+        return date(year, month, min(self.day_of_month, last_day))
+
+    def clean(self):
+        super().clean()
+        from django.core.exceptions import ValidationError
+
+        errors = {}
+        if self.movement_type == FinancialMovement.MovementType.TRANSFER:
+            if not self.account_id or not self.destination_account_id:
+                errors["destination_account"] = "Transferências precisam de conta de origem e de destino."
+            elif self.account_id == self.destination_account_id:
+                errors["destination_account"] = "A conta de origem e a de destino devem ser diferentes."
+            if self.category_id:
+                errors["category"] = "Transferências próprias não são classificadas como receita ou despesa."
+        elif self.destination_account_id:
+            errors["destination_account"] = "Conta de destino só é usada em transferências próprias."
+        if self.account_id and self.user_id and self.account.user_id != self.user_id:
+            errors["account"] = "A conta deve pertencer ao mesmo usuário."
+        if self.destination_account_id and self.user_id and self.destination_account.user_id != self.user_id:
+            errors["destination_account"] = "A conta de destino deve pertencer ao mesmo usuário."
+        if self.category_id and self.user_id and self.category.user_id != self.user_id:
+            errors["category"] = "A categoria deve pertencer ao mesmo usuário."
+        if self.start_date and self.end_date and self.end_date < self.start_date:
+            errors["end_date"] = "O término precisa ser igual ou posterior ao início."
+        if errors:
+            raise ValidationError(errors)
+
+    def __str__(self):
+        return self.description
+
+
+class RecurringMovementAudit(models.Model):
+    class Action(models.TextChoices):
+        CREATED = "created", "Criada"
+        UPDATED = "updated", "Alterada"
+        CANCELLED = "cancelled", "Encerrada"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="recurring_audit_entries")
+    recurring = models.ForeignKey(RecurringMovement, on_delete=models.CASCADE, related_name="audit_entries")
+    action = models.CharField(max_length=12, choices=Action.choices)
+    before = models.JSONField(null=True, blank=True)
+    after = models.JSONField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["recurring", "created_at"], name="idx_recurring_audit_time"),
+            models.Index(fields=["user", "created_at"], name="idx_recurring_audit_user"),
         ]

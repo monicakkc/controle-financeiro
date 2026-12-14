@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% load formatting %}
+{% block title %}Recorrências · Organização Financeira{% endblock %}
+{% block body %}
+<div class="app-shell">
+  {% include "partials/sidebar.html" %}
+  <main class="main-content">
+    <header class="topbar"><span class="eyebrow">SEU ESPAÇO FINANCEIRO</span><div class="user-chip"><span class="avatar">{{ request.user.username|first|upper }}</span><span>{{ request.user.username }}</span></div></header>
+    <section class="welcome-row"><div><p class="eyebrow accent">ORGANIZAR</p><h1>Recorrências</h1><p class="welcome-copy">Aluguel, salário e contas fixas geram previsões mensais automaticamente — sem relançar todo mês.</p></div><a class="primary-link" href="{% url 'recurring_create' %}">＋ Nova recorrência</a></section>
+
+    <form class="period-filter" method="post" action="{% url 'recurring_generate_month' %}" aria-label="Gerar previsões de um mês">
+      {% csrf_token %}
+      <label for="generate-month">Gerar previsões de</label>
+      <select id="generate-month" name="mes">{% for number, label in months %}<option value="{{ number }}"{% if number == period_month %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+      <label for="generate-year">Ano</label><select id="generate-year" name="ano">{% for year in years %}<option value="{{ year }}"{% if year == period_year %} selected{% endif %}>{{ year }}</option>{% endfor %}</select>
+      <button class="secondary-link" type="submit">Gerar mês</button>
+    </form>
+
+    <section class="panel table-panel">
+      {% if rows %}
+      <div class="table-scroll"><table><caption class="sr-only">Recorrências cadastradas</caption><thead><tr><th scope="col">Descrição</th><th scope="col">Tipo</th><th scope="col" class="numeric">Valor</th><th scope="col">Dia</th><th scope="col">Conta</th><th scope="col">Categoria</th><th scope="col">Período</th><th scope="col">Situação</th><th scope="col">Próxima geração</th><th scope="col" class="numeric">Geradas</th><th scope="col">Ações</th></tr></thead><tbody>
+      {% for row in rows %}
+      <tr>
+        <td class="table-primary">{{ row.rule.description }}{% if row.rule.note %}<br><small>{{ row.rule.note }}</small>{% endif %}</td>
+        <td>{{ row.rule.get_movement_type_display }}</td>
+        <td class="numeric">R$ {{ row.rule.amount|brl }}</td>
+        <td>Dia {{ row.rule.day_of_month }}</td>
+        <td>{% if row.rule.movement_type == 'transfer' %}{{ row.rule.account.name }} → {{ row.rule.destination_account.name }}{% else %}{{ row.rule.account.name }}{% endif %}</td>
+        <td>{{ row.rule.category.name|default:"—" }}</td>
+        <td>{{ row.rule.start_date|date:"d/m/Y" }}{% if row.rule.end_date %} – {{ row.rule.end_date|date:"d/m/Y" }}{% endif %}</td>
+        <td><span class="status-pill{% if row.state == 'Ativa' %} status-confirmed{% elif row.state == 'Pausada' %} status-planned{% else %} status-cancelled{% endif %}">{{ row.state }}</span></td>
+        <td>{{ row.next_date|date:"d/m/Y"|default:"—" }}</td>
+        <td class="numeric">{{ row.generated_count }}</td>
+        <td><div class="row-actions">
+          <a href="{% url 'recurring_edit' row.rule.id %}">Editar</a>
+          {% if row.state == 'Ativa' %}
+          <form method="post" action="{% url 'recurring_generate_next' row.rule.id %}">{% csrf_token %}<button type="submit" class="text-action">Gerar próxima</button></form>
+          {% endif %}
+          {% if row.state != 'Encerrada' %}
+          <form method="post" action="{% url 'recurring_toggle' row.rule.id %}">{% csrf_token %}<button type="submit" class="text-action">{% if row.state == 'Ativa' %}Pausar{% else %}Reativar{% endif %}</button></form>
+          <form method="post" action="{% url 'recurring_stop' row.rule.id %}" onsubmit="return confirm('Encerrar esta recorrência? As previsões já geradas serão preservadas.');">{% csrf_token %}<button type="submit" class="text-action danger-action">Encerrar</button></form>
+          {% endif %}
+        </div></td>
+      </tr>
+      {% endfor %}
+      </tbody></table></div>
+      {% else %}
+      <div class="empty-state"><span class="empty-state-icon">↻</span><strong>Nenhuma recorrência cadastrada</strong><p>Cadastre o aluguel, o salário ou uma conta fixa e gere as previsões mensais com um clique.</p><a class="primary-link" href="{% url 'recurring_create' %}">Criar recorrência</a></div>
+      {% endif %}
+    </section>
+    <p class="budget-footnote">As previsões são geradas como movimentações previstas (pendentes), com vencimento na competência. Gerar o mesmo mês duas vezes não duplica. Alterações na recorrência valem para as próximas gerações; meses já gerados permanecem como estão.</p>
+  </main>
+</div>
+{% endblock %}
