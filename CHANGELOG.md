@@ -1,5 +1,22 @@
 # Changelog
 
+## [Não publicado] — 2026-12-14 (Fase 7)
+
+### Adicionado
+
+- Página **Gráficos** (`/graficos/`, link no menu e em Relatórios): comparação com mês anterior e mesmo mês do ano anterior, tendência de receitas/despesas/resultado em 12 meses (SVG), evolução do saldo consolidado (SVG), distribuição por categoria, orçamento previsto × realizado e projeção × realizado — sempre com tabela equivalente.
+- Serviços de séries em `dashboard/services.py` (`monthly_series`, `category_distribution`, `balance_evolution`, `budget_vs_actual`, `projection_vs_actual`, `charts_snapshot`) usando as mesmas definições dos Relatórios atuais.
+- Filtros por período, conta, cartão e categoria na página de gráficos.
+- Exportação CSV da página (`/graficos/exportar.csv`) com série mensal, saldos, distribuição e orçamento.
+- Estilo de impressão: oculta menu/filtros e expande as tabelas dos gráficos no papel.
+- Testes em `dashboard/tests/test_charts.py` (10): conferência com os relatórios atuais, meses vazios, virada de ano, valores negativos, filtros, CSV e isolamento por usuário.
+
+### Validação na VM (2026-12-14)
+
+- Suíte completa na VM: **92 testes aprovados**.
+- Conferência no navegador: números conferindo com Relatórios/painel (dez/2026: receitas R$ 11.408,26, despesas R$ 4.512,94, resultado R$ 6.895,32), CSV exportado corretamente (pt-BR, `;`) e gráficos renderizados.
+- Um bug de localização foi encontrado e corrigido na conferência: floats do SVG/barras saíam com vírgula decimal (`height="110,0"`), quebrando as barras e gerando 96 erros de console; resolvido com `|unlocalize` nos atributos numéricos e asserção de regressão nos testes. Após a correção: **zero erros de console** e barras visíveis (dezembro).
+
 ## [Não publicado] — 2026-12-14 (Cadastro de usuário e recuperação de senha)
 
 ### Adicionado

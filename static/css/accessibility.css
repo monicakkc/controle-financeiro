@@ -374,3 +374,71 @@ tr.has-pending td {
 .login-links a:hover {
   text-decoration: underline;
 }
+
+/* Fase 7 — graficos (SVG no servidor) e impressao. */
+.chart-scroll {
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.chart-svg {
+  display: block;
+  width: 100%;
+  min-width: 560px;
+  height: auto;
+}
+
+.chart-data {
+  margin-top: 12px;
+}
+
+.chart-data summary {
+  cursor: pointer;
+  color: var(--wine);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+@media print {
+  .sidebar,
+  .topbar,
+  .period-filter,
+  .welcome-row .primary-link,
+  .chart-data summary,
+  .mobile-menu,
+  .mobile-nav-backdrop {
+    display: none !important;
+  }
+
+  body {
+    background: #fff;
+  }
+
+  .main-content {
+    margin: 0;
+    padding: 0;
+  }
+
+  .panel,
+  .summary-card {
+    box-shadow: none;
+    break-inside: avoid;
+  }
+
+  .chart-scroll {
+    overflow: visible;
+  }
+
+  .chart-svg {
+    min-width: 0;
+  }
+
+  .chart-data:not([open]) > *:not(summary) {
+    display: block !important;
+  }
+
+  a {
+    color: #000;
+    text-decoration: none;
+  }
+}
