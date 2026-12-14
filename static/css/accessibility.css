@@ -834,8 +834,8 @@ details.collapsible-panel[open] > .collapsible-heading::after {
   transform: rotate(180deg);
 }
 
-/* Borda dourada em todos os cartões do resumo do painel */
-.dashboard-summary-grid .summary-card {
+/* Borda dourada em todos os cartões de resumo/totais de todas as telas */
+.summary-card {
   border: 1px solid #e5ad38;
   box-shadow: 0 10px 30px rgba(71, 21, 37, 0.08);
 }
@@ -944,4 +944,23 @@ details.collapsible-panel[open] > .collapsible-heading::after {
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+}
+
+/* Valores negativos sempre em vermelho */
+.negative-value,
+strong.negative-value,
+.summary-card strong.negative-value,
+td.negative-value,
+small.negative-value,
+.month-result strong.negative {
+  color: #b02a30;
+}
+
+/* Alvos de toque dos links-botão com a mesma altura dos botões */
+.primary-link {
+  min-height: 44px;
+}
+
+.nav-chevron {
+  font-size: 12px;
 }

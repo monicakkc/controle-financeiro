@@ -52,7 +52,7 @@
         <td class="numeric">R$ {{ row.opening|brl }}</td>
         <td class="numeric amount-in">＋ R$ {{ row.entries|brl }}</td>
         <td class="numeric amount-out">− R$ {{ row.exits|brl }}</td>
-        <td class="numeric table-primary">R$ {{ row.balance|brl }}</td>
+        <td class="numeric table-primary{% if row.balance < 0 %} negative-value{% endif %}">R$ {{ row.balance|brl }}</td>
         <td>{% if row.pending_count %}{{ row.pending_count }} {% if row.pending_count == 1 %}item{% else %}itens{% endif %} · R$ {{ row.pending_total|brl }}{% else %}—{% endif %}</td>
       </tr>
       {% endfor %}

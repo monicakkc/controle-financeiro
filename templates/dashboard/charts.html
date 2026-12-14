@@ -22,7 +22,7 @@
       <div class="table-scroll"><table><caption class="sr-only">Comparação do mês selecionado com mês anterior e mesmo mês do ano anterior</caption><thead><tr><th scope="col">Indicador</th><th scope="col" class="numeric">{{ comparison.current.label }}</th><th scope="col" class="numeric">{{ comparison.previous_month.label }}</th><th scope="col" class="numeric">{{ comparison.previous_year.label }}</th><th scope="col" class="numeric">Variação vs. mês anterior</th><th scope="col" class="numeric">Variação vs. ano anterior</th></tr></thead><tbody>
         <tr><td class="table-primary">Receitas</td><td class="numeric">R$ {{ comparison.current.income|brl }}</td><td class="numeric">R$ {{ comparison.previous_month.income|brl }}</td><td class="numeric">R$ {{ comparison.previous_year.income|brl }}</td><td class="numeric">{% if comparison.income_delta_month == None %}—{% else %}{{ comparison.income_delta_month|floatformat:1 }}%{% endif %}</td><td class="numeric">{% if comparison.income_delta_year == None %}—{% else %}{{ comparison.income_delta_year|floatformat:1 }}%{% endif %}</td></tr>
         <tr><td class="table-primary">Despesas líquidas</td><td class="numeric">R$ {{ comparison.current.expenses|brl }}</td><td class="numeric">R$ {{ comparison.previous_month.expenses|brl }}</td><td class="numeric">R$ {{ comparison.previous_year.expenses|brl }}</td><td class="numeric">{% if comparison.expenses_delta_month == None %}—{% else %}{{ comparison.expenses_delta_month|floatformat:1 }}%{% endif %}</td><td class="numeric">{% if comparison.expenses_delta_year == None %}—{% else %}{{ comparison.expenses_delta_year|floatformat:1 }}%{% endif %}</td></tr>
-        <tr><td class="table-primary">Resultado</td><td class="numeric">R$ {{ comparison.current.result|brl }}</td><td class="numeric">R$ {{ comparison.previous_month.result|brl }}</td><td class="numeric">R$ {{ comparison.previous_year.result|brl }}</td><td class="numeric">{% if comparison.result_delta_month == None %}—{% else %}{{ comparison.result_delta_month|floatformat:1 }}%{% endif %}</td><td class="numeric">{% if comparison.result_delta_year == None %}—{% else %}{{ comparison.result_delta_year|floatformat:1 }}%{% endif %}</td></tr>
+        <tr><td class="table-primary">Resultado</td><td class="numeric{% if comparison.current.result < 0 %} negative-value{% endif %}">R$ {{ comparison.current.result|brl }}</td><td class="numeric{% if comparison.previous_month.result < 0 %} negative-value{% endif %}">R$ {{ comparison.previous_month.result|brl }}</td><td class="numeric{% if comparison.previous_year.result < 0 %} negative-value{% endif %}">R$ {{ comparison.previous_year.result|brl }}</td><td class="numeric">{% if comparison.result_delta_month == None %}—{% else %}{{ comparison.result_delta_month|floatformat:1 }}%{% endif %}</td><td class="numeric">{% if comparison.result_delta_year == None %}—{% else %}{{ comparison.result_delta_year|floatformat:1 }}%{% endif %}</td></tr>
       </tbody></table></div>
     </section>
 
@@ -44,7 +44,7 @@
       </div>
       <details class="chart-data"><summary>Ver dados da tendência em tabela</summary>
         <div class="table-scroll"><table><caption class="sr-only">Receitas, despesas e resultado dos últimos 12 meses</caption><thead><tr><th scope="col">Mês</th><th scope="col" class="numeric">Receitas</th><th scope="col" class="numeric">Despesas líquidas</th><th scope="col" class="numeric">Resultado</th><th scope="col" class="numeric">Resultado acumulado</th></tr></thead><tbody>
-        {% for row in series %}<tr><td>{{ row.label }}</td><td class="numeric">R$ {{ row.income|brl }}</td><td class="numeric">R$ {{ row.expenses|brl }}</td><td class="numeric">R$ {{ row.result|brl }}</td><td class="numeric">R$ {{ row.cumulative_result|brl }}</td></tr>{% endfor %}
+        {% for row in series %}<tr><td>{{ row.label }}</td><td class="numeric">R$ {{ row.income|brl }}</td><td class="numeric">R$ {{ row.expenses|brl }}</td><td class="numeric{% if row.result < 0 %} negative-value{% endif %}">R$ {{ row.result|brl }}</td><td class="numeric{% if row.cumulative_result < 0 %} negative-value{% endif %}">R$ {{ row.cumulative_result|brl }}</td></tr>{% endfor %}
         </tbody></table></div>
       </details>
     </section>
@@ -63,7 +63,7 @@
       </div>
       <details class="chart-data"><summary>Ver saldos em tabela</summary>
         <div class="table-scroll"><table><caption class="sr-only">Saldo ao fim de cada mês</caption><thead><tr><th scope="col">Mês</th><th scope="col" class="numeric">Saldo</th></tr></thead><tbody>
-        {% for row in balance_rows %}<tr><td>{{ row.label }}</td><td class="numeric">R$ {{ row.balance|brl }}</td></tr>{% endfor %}
+        {% for row in balance_rows %}<tr><td>{{ row.label }}</td><td class="numeric{% if row.balance < 0 %} negative-value{% endif %}">R$ {{ row.balance|brl }}</td></tr>{% endfor %}
         </tbody></table></div>
       </details>
     </section>
