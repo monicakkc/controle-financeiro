@@ -825,6 +825,49 @@ class CardInvoicePayment(models.Model):
             raise ValidationError(errors)
 
 
+class CardInvoiceAudit(models.Model):
+    class Action(models.TextChoices):
+        CLOSED = "closed", "Fechada"
+        VOIDED = "voided", "Anulada"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="card_invoice_audit_entries")
+    invoice = models.ForeignKey(CardInvoice, on_delete=models.CASCADE, related_name="audit_entries")
+    action = models.CharField(max_length=12, choices=Action.choices)
+    before = models.JSONField(null=True, blank=True)
+    after = models.JSONField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["invoice", "created_at"], name="idx_invoice_audit_created"),
+            models.Index(fields=["user", "created_at"], name="idx_invoice_audit_user_time"),
+        ]
+
+
+class CardInvoicePaymentAudit(models.Model):
+    class Action(models.TextChoices):
+        CREATED = "created", "Registrado"
+        UPDATED = "updated", "Alterado"
+        CANCELLED = "cancelled", "Cancelado"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="card_invoice_payment_audit_entries")
+    payment = models.ForeignKey(CardInvoicePayment, on_delete=models.CASCADE, related_name="audit_entries")
+    action = models.CharField(max_length=12, choices=Action.choices)
+    before = models.JSONField(null=True, blank=True)
+    after = models.JSONField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["payment", "created_at"], name="idx_invoicepay_audit_created"),
+            models.Index(fields=["user", "created_at"], name="idx_invoicepay_audit_user_time"),
+        ]
+
+
 class FinancialMovement(models.Model):
     class MovementType(models.TextChoices):
         INCOME = "income", "Receita"

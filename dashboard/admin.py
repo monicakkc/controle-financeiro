@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from .models import CardInvoice, CardInvoiceLine, CardInvoicePayment, CardPurchase, CardPurchaseAudit, CardTransaction, CardTransactionAudit, Category, CsvImportBatch, Debt, DebtAudit, DebtPayment, DebtPaymentAudit, FinancialAccount, FinancialGoal, GoalContribution, GoalContributionAudit, FinancialMovement, FinancialMovementAudit, PaymentCard, PrepaidCardEntry, PrepaidCardEntryAudit
+from .models import CardInvoice, CardInvoiceAudit, CardInvoiceLine, CardInvoicePayment, CardInvoicePaymentAudit, CardPurchase, CardPurchaseAudit, CardTransaction, CardTransactionAudit, Category, CsvImportBatch, Debt, DebtAudit, DebtPayment, DebtPaymentAudit, FinancialAccount, FinancialGoal, GoalContribution, GoalContributionAudit, FinancialMovement, FinancialMovementAudit, PaymentCard, PrepaidCardEntry, PrepaidCardEntryAudit
 
 
 class ReadOnlyModelAdmin(admin.ModelAdmin):
@@ -146,6 +146,20 @@ class CardInvoicePaymentAdmin(ReadOnlyModelAdmin):
     list_display = ("paid_date", "invoice", "account", "amount", "is_cancelled")
     list_filter = ("is_cancelled", "paid_date")
     date_hierarchy = "paid_date"
+
+
+@admin.register(CardInvoiceAudit)
+class CardInvoiceAuditAdmin(ReadOnlyModelAdmin):
+    list_display = ("created_at", "action", "invoice", "user")
+    list_filter = ("action", "created_at")
+    readonly_fields = ("user", "invoice", "action", "before", "after", "created_at")
+
+
+@admin.register(CardInvoicePaymentAudit)
+class CardInvoicePaymentAuditAdmin(ReadOnlyModelAdmin):
+    list_display = ("created_at", "action", "payment", "user")
+    list_filter = ("action", "created_at")
+    readonly_fields = ("user", "payment", "action", "before", "after", "created_at")
 
 
 @admin.register(PaymentCard)

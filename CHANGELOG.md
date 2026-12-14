@@ -1,5 +1,28 @@
 # Changelog
 
+## [Não publicado] — 2026-12-14 (Fase 3)
+
+### Adicionado
+
+- Auditoria de faturas (`CardInvoiceAudit`), registrando fechamento e anulação com os dados antes e depois.
+- Auditoria de pagamentos de fatura (`CardInvoicePaymentAudit`), registrando inclusão, alteração de conta/data e cancelamento.
+- Tela de histórico da fatura em `/cartoes/faturas/<id>/historico/`, com os eventos da fatura e do pagamento.
+- Link **Histórico** na lista de faturas, inclusive para faturas anuladas.
+- Testes do fluxo completo de fechamento, pagamento, alteração, cancelamento e anulação em `dashboard/tests/test_card_invoice_audit.py`.
+
+### Alterado
+
+- O cancelamento do pagamento passou a rodar em transação com bloqueio da linha (`select_for_update`).
+- O admin somente leitura também lista as duas novas tabelas de auditoria.
+
+### Validação na VM (2026-12-14)
+
+- Migração `0019_cardinvoice_audit` aplicada pelo start do container.
+- Teste no navegador com cartão temporário: fechar fatura, pagar, alterar a data, cancelar o pagamento e anular a fatura.
+- O histórico registrou `Fechada`, `Anulada`, `Registrado`, `Alterado` e `Cancelado`, com os dados antes/depois.
+- Pagar uma fatura anulada retornou `404`; o saldo da conta voltou ao valor original após o cancelamento.
+- Cartão de teste desativado e compra cancelada ao final.
+
 ## [Não publicado] — 2026-12-14 (Fase 2)
 
 ### Adicionado

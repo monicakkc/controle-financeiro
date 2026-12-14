@@ -57,6 +57,7 @@ O módulo de cartões cobre tanto o crédito quanto o pré-pago:
 - compras à vista ou parceladas;
 - agrupamento automático por fatura;
 - fechamento de fatura e registro de pagamento integral;
+- histórico da fatura e do pagamento, com fechamento, anulação e cancelamento preservados;
 - as parcelas ainda não pagas aparecem como compromisso futuro, sem duplicar despesas.
 
 **Cartão pré-pago**

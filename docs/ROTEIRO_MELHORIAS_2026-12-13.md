@@ -6,11 +6,13 @@ O sistema já tem uma base funcional acima da média: modelo financeiro explíci
 
 O maior risco atual **não é falta de funcionalidade**: é a **recuperação de desastre**. O `restore-db.sh` importa o dump sem selecionar o banco e usa `--force`, o que pode terminar com código 0 sem restaurar os dados e deixar a aplicação parada. Esse é o primeiro item a corrigir.
 
-> **Status em 2026-12-14:** Fases 0, 1 e 2 implementadas. O `restore-db.sh` foi reescrito, o backup passou a ser diário por cron, o timer systemd foi desativado, o admin ficou desativado por padrão e o login ganhou limite compartilhado entre workers. Nada foi enviado ao GitHub.
+> **Status em 2026-12-14:** Fases 0, 1, 2 e 3 implementadas e validadas na VM. O `restore-db.sh` foi reescrito, o backup passou a ser diário por cron, o timer systemd foi desativado, o admin ficou desativado por padrão, o login ganhou limite compartilhado entre workers e as faturas passaram a ter auditoria. Nada foi enviado ao GitHub.
 >
 > **Evidências da Fase 1:** tag `v1.0-homologada-2026-12-13`; `bash -n` aprovado nos seis scripts; `restore-db.sh --verify-only` validado com o backup `finapp-mysql-20261214T010427Z.sql.gz.age` (35 tabelas, 35 movimentações lidas, banco ativo intacto); 27 testes aprovados na VM; `last-status` com `success`; timer `not-found`; aplicação `HTTP/2 200` com HSTS.
 >
 > **Evidências da Fase 2:** `/admin/` retorna 404 com `ENABLE_ADMIN=false`; admin somente leitura e restrito a superusuário quando habilitado; limitador cobre `/entrar/` e `/admin/login/` com contador no MySQL; tela `/senha/` disponível; 42 testes aprovados na VM; teste manual com dois workers bloqueou a 6ª tentativa (`200` nas 5 primeiras e `429` na 6ª). Detalhes em `docs/SEGURANCA_ACESSO.md`.
+>
+> **Evidências da Fase 3:** migração `0019_cardinvoice_audit` aplicada na VM; teste de ponta a ponta no navegador com cartão temporário registrou os cinco eventos (fatura **Fechada** e **Anulada**; pagamento **Registrado**, **Alterado** de 11/12 para 12/12 e **Cancelado**), cada um com `before`/`after`; a lista exibiu o link **Histórico** também na fatura anulada; pagar fatura anulada retornou `404`; saldo da conta voltou ao valor original após o cancelamento do pagamento; dados temporários limpos (compra cancelada e cartão desativado).
 
 Depois dele, a ordem recomendada é:
 
@@ -259,6 +261,8 @@ Sem `--force`. Se o banco for recriado, usar `DROP DATABASE`/`CREATE DATABASE` c
 - O histórico é visível e não pode ser apagado pela interface.
 - Saldos continuam corretos e sem dupla contagem.
 - Testes cobrem os fluxos acima.
+
+> **Implementação e validação (2026-12-14):** `CardInvoiceAudit` usa as ações `closed` e `voided`; `CardInvoicePaymentAudit` usa `created`, `updated` e `cancelled`. Cada entrada guarda `before`/`after` em JSON, usuário e data. Fechamento e anulação usam `transaction.atomic()` e `select_for_update()`; o pagamento também roda em transação. A lista de faturas ganhou o link **Histórico**, que abre a tela com os eventos da fatura e do pagamento. Na VM, um cartão temporário (fechamento dia 5) percorreu fechar → pagar → alterar data → cancelar pagamento → anular; o histórico mostrou os cinco eventos e pagar a fatura anulada retornou `404`. Dados de teste removidos depois (compra cancelada e cartão desativado).
 
 ### Fase 4 — Busca e filtros em movimentações (P1)
 
