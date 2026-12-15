@@ -98,13 +98,15 @@ class Command(BaseCommand):
             candidate = _date(first.year, first.month, _safe_day(first.year, first.month, 1 + offset_days))
             return min(candidate, today)
 
+        # Data-base no último dia do mês anterior: o salário do dia 1º já conta no saldo.
+        opening_date = first - timedelta(days=1)
         account = FinancialAccount.objects.create(
             user=user, name="Conta Principal", account_type=FinancialAccount.AccountType.BANK,
-            opening_balance=Decimal("1500.00"), opening_date=first,
+            opening_balance=Decimal("1500.00"), opening_date=opening_date,
         )
         reserve = FinancialAccount.objects.create(
             user=user, name="Reserva", account_type=FinancialAccount.AccountType.BANK,
-            opening_balance=Decimal("0.00"), opening_date=first,
+            opening_balance=Decimal("0.00"), opening_date=opening_date,
         )
         salary = Category.objects.create(user=user, name="Salário", kind=Category.Kind.INCOME)
         moradia = Category.objects.create(user=user, name="Moradia", kind=Category.Kind.EXPENSE)
