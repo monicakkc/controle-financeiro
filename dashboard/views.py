@@ -3205,7 +3205,7 @@ def card_invoice_list(request):
         "period_month": month,
         "period_label": f"{month_labels[month - 1]} de {year}",
         "months": list(enumerate(month_labels, start=1)),
-        "years": range(2000, max(today.year + 2, year + 1)),
+        "years": range(2025, max(today.year + 2, year + 1)),
     })
 
 

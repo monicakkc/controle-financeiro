@@ -539,7 +539,7 @@ def monthly_budget_snapshot(user, year, month, as_of=None):
         "period_year": year,
         "period_month": month,
         "period_label": f"{month:02d}/{year}",
-        "years": range(2000, max(as_of.year + 2, year + 1)),
+        "years": range(2025, max(as_of.year + 2, year + 1)),
         "months": [
             (1, "Janeiro"), (2, "Fevereiro"), (3, "Março"), (4, "Abril"),
             (5, "Maio"), (6, "Junho"), (7, "Julho"), (8, "Agosto"),
@@ -665,7 +665,7 @@ def financial_report_snapshot(user, year, month):
         "period_year": year,
         "period_month": month,
         "period_label": f"{month:02d}/{year}",
-        "years": range(2000, max(timezone.localdate().year + 2, year + 1)),
+        "years": range(2025, max(timezone.localdate().year + 2, year + 1)),
         "months": [
             (1, "Janeiro"), (2, "Fevereiro"), (3, "Março"), (4, "Abril"),
             (5, "Maio"), (6, "Junho"), (7, "Julho"), (8, "Agosto"),
