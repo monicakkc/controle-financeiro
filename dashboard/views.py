@@ -3235,6 +3235,20 @@ def card_invoice_list(request):
     ]
     statements = card_statement_snapshot(request.user, year, month, today)
     active_statements = [row for row in statements if not row.get("is_voided")]
+    card_totals_by_id = {}
+    for row in active_statements:
+        group = card_totals_by_id.setdefault(row["card"].pk, {
+            "card": row["card"],
+            "realized": Decimal("0.00"), "forecast": Decimal("0.00"),
+            "projected_total": Decimal("0.00"), "paid_amount": Decimal("0.00"),
+            "balance_due": Decimal("0.00"),
+        })
+        group["realized"] += row["realized"]
+        group["forecast"] += row["forecast"]
+        group["projected_total"] += row["projected_total"]
+        group["paid_amount"] += row["paid_amount"]
+        group["balance_due"] += row["balance_due"]
+    card_groups = sorted(card_totals_by_id.values(), key=lambda g: g["card"].name.casefold())
     return render(request, "dashboard/card_invoices.html", {
         "statements": statements,
         "realized_total": sum((row["realized"] for row in active_statements), Decimal("0.00")),
@@ -3242,6 +3256,7 @@ def card_invoice_list(request):
         "projected_total": sum((row["projected_total"] for row in active_statements), Decimal("0.00")),
         "paid_total": sum((row["paid_amount"] for row in active_statements), Decimal("0.00")),
         "balance_due_total": sum((row["balance_due"] for row in active_statements), Decimal("0.00")),
+        "card_groups": card_groups,
         "period_year": year,
         "period_month": month,
         "period_label": f"{month_labels[month - 1]} de {year}",

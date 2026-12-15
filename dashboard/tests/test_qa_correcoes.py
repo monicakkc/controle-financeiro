@@ -890,3 +890,46 @@ class CardEditRealizarTests(QACorrecoesBase):
         )
         self.assertTrue(form.is_valid(), form.errors)
         self.assertEqual(form.cleaned_data["status"], CardPurchase.Status.PLANNED)
+
+
+class CardInvoiceTotalsTests(QACorrecoesBase):
+    """Faturas do cartão: quinteto de totais duplicado por cartão."""
+
+    def setUp(self):
+        super().setUp()
+        self.card_a = PaymentCard.objects.create(
+            user=self.user, name="Alpha Card", card_type=PaymentCard.CardType.CREDIT,
+            credit_limit=Decimal("5000.00"), closing_day=26, due_day=2, paying_account=self.account,
+        )
+        self.card_b = PaymentCard.objects.create(
+            user=self.user, name="Beta Card", card_type=PaymentCard.CardType.CREDIT,
+            credit_limit=Decimal("5000.00"), closing_day=26, due_day=2, paying_account=self.account,
+        )
+
+        def tx(card, description, amount, when, status):
+            return CardTransaction.objects.create(
+                user=self.user, card=card, category=self.expense_category,
+                description=description, amount=Decimal(amount), purchase_date=when,
+                installment_number=1, installment_count=1, status=status,
+            )
+
+        # Ciclo que fecha em 26/12/2026 e vence em 02/01/2027.
+        tx(self.card_a, "Alpha realizada", "100.00", date(2026, 12, 10), CardTransaction.Status.CONFIRMED)
+        tx(self.card_a, "Alpha prevista", "50.00", date(2026, 12, 11), CardTransaction.Status.PLANNED)
+        tx(self.card_b, "Beta realizada", "200.00", date(2026, 12, 10), CardTransaction.Status.CONFIRMED)
+        self.client.force_login(self.user)
+
+    def test_per_card_totals_split_by_card(self):
+        response = self.client.get(reverse("card_invoice_list"), {"mes": 1, "ano": 2027})
+        self.assertEqual(response.status_code, 200)
+        groups = response.context["card_groups"]
+        self.assertEqual([g["card"].name for g in groups], ["Alpha Card", "Beta Card"])
+        alpha, beta = groups
+        self.assertEqual(alpha["realized"], Decimal("100.00"))
+        self.assertEqual(alpha["forecast"], Decimal("50.00"))
+        self.assertEqual(alpha["projected_total"], Decimal("150.00"))
+        self.assertEqual(beta["realized"], Decimal("200.00"))
+        self.assertEqual(beta["projected_total"], Decimal("200.00"))
+        self.assertEqual(response.context["realized_total"], Decimal("300.00"))
+        # Quinteto duplicado: 1 geral (topo) + 1 por cartão.
+        self.assertEqual(response.content.decode().count("Compras realizadas"), 1 + len(groups))
