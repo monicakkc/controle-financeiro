@@ -83,15 +83,11 @@ def _balances_as_of(user, accounts, as_of):
 
 
 def balances_before(user, period_start, accounts):
-    """Saldos reais no início de `period_start` (transportados do período anterior).
+    """Saldos reais no fim do dia anterior a `period_start` (transportados).
 
-    Contas abertas exatamente em `period_start` entram com o saldo de abertura:
-    é o dinheiro que já está lá quando o mês começa."""
-    balances = _balances_as_of(user, accounts, period_start - timedelta(days=1))
-    for account in accounts:
-        if account.opening_date == period_start:
-            balances[account.pk] += account.opening_balance
-    return balances
+    Estrito: só o que já estava nas contas até o último dia do período
+    anterior — aberturas de conta no próprio `period_start` não entram."""
+    return _balances_as_of(user, accounts, period_start - timedelta(days=1))
 
 
 def consolidated_balance_before(user, period_start, account=None):

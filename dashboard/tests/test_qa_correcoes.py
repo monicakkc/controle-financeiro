@@ -682,12 +682,12 @@ class PreviousBalanceTests(QACorrecoesBase):
         self.assertEqual(snapshot["previous_as_of"], date(2026, 1, 31))
         self.assertEqual(snapshot["previous_balance"], Decimal("700.00"))
 
-    def test_dashboard_previous_balance_includes_opening_on_period_start(self):
+    def test_dashboard_previous_balance_excludes_opening_on_period_start(self):
         # Conta QA abre em 01/01/2026 com R$ 500: ao ver janeiro/2026, o saldo
-        # anterior é esse valor (a receita de 10/01 ainda não entra).
+        # anterior é estrito (fim de dez/2025) — a abertura do dia 1º não entra.
         snapshot = dashboard_snapshot(self.user, 2026, 1, as_of=date(2026, 12, 15))
         self.assertEqual(snapshot["previous_as_of"], date(2025, 12, 31))
-        self.assertEqual(snapshot["previous_balance"], Decimal("500.00"))
+        self.assertEqual(snapshot["previous_balance"], Decimal("0.00"))
 
     def test_movement_list_previous_balance_before_period(self):
         response = self.client.get(f"{reverse('movement_list')}?de=2026-03-01&ate=2026-03-31")
