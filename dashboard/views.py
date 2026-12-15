@@ -13,7 +13,7 @@ from django.conf import settings
 from django.contrib.auth import login as auth_login
 from django.contrib import messages
 from django.db import transaction
-from django.db.models import Max, Min, Q
+from django.db.models import Count, Max, Min, Q, Sum
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -2988,6 +2988,13 @@ def card_transaction_list(request):
     transactions = CardTransaction.objects.filter(
         user=request.user, purchase_date__gte=start, purchase_date__lt=end
     ).select_related("card", "category", "purchase_plan").order_by("-purchase_date", "-created_at")
+    totals_qs = transactions.exclude(status=CardTransaction.Status.CANCELLED)
+    totals = totals_qs.aggregate(
+        total=Sum("amount"),
+        confirmed=Sum("amount", filter=Q(status=CardTransaction.Status.CONFIRMED)),
+        planned=Sum("amount", filter=Q(status=CardTransaction.Status.PLANNED)),
+        count=Count("id"),
+    )
     paginator = Paginator(transactions, 50)
     page_number = request.GET.get("page")
     page_obj = paginator.get_page(page_number)
@@ -3003,6 +3010,10 @@ def card_transaction_list(request):
         "period_label": f"{month:02d}/{year}",
         "months": list(enumerate(month_labels, start=1)),
         "years": range(2025, max(today.year + 3, year + 1)),
+        "total_amount": totals["total"] or Decimal("0.00"),
+        "confirmed_amount": totals["confirmed"] or Decimal("0.00"),
+        "planned_amount": totals["planned"] or Decimal("0.00"),
+        "total_count": totals["count"] or 0,
     })
 
 
