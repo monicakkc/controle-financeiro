@@ -82,6 +82,16 @@ def _balances_as_of(user, accounts, as_of):
     return balances
 
 
+def consolidated_balance_as_of(user, as_of, account=None):
+    """Saldo real consolidado (ou de uma conta) no fim de `as_of` — base do 'saldo anterior'."""
+    if account is not None:
+        accounts = [account]
+    else:
+        accounts = list(FinancialAccount.objects.filter(user=user, is_active=True))
+    balances = _balances_as_of(user, accounts, as_of)
+    return sum(balances.values(), ZERO)
+
+
 def _cash_flow_projection(user, accounts, selected_year, selected_month, as_of):
     period_end = date(selected_year + (selected_month == 12), 1 if selected_month == 12 else selected_month + 1, 1)
     end_date = period_end - timedelta(days=1)
@@ -221,9 +231,12 @@ def dashboard_snapshot(user, year, month, as_of=None):
 
     accounts = list(FinancialAccount.objects.filter(user=user, is_active=True).order_by("name"))
     balances = _balances_as_of(user, accounts, as_of)
+    previous_as_of = period_start - timedelta(days=1)
+    previous_balances = _balances_as_of(user, accounts, previous_as_of)
+    previous_balance = sum(previous_balances.values(), ZERO)
 
     account_rows = [
-        {"account": account, "balance": balances[account.pk]}
+        {"account": account, "balance": balances[account.pk], "previous_balance": previous_balances[account.pk]}
         for account in accounts
     ]
     consolidated_balance = sum((row["balance"] for row in account_rows), ZERO)
@@ -231,6 +244,7 @@ def dashboard_snapshot(user, year, month, as_of=None):
     current_balances = {row["account"].pk: row["balance"] for row in account_rows}
     for row in projection["rows"]:
         row["current_balance"] = current_balances[row["account"].pk]
+        row["previous_balance"] = previous_balances[row["account"].pk]
 
     missing_settlement_movements = posted.filter(
         settlement_date__isnull=True,
@@ -267,6 +281,8 @@ def dashboard_snapshot(user, year, month, as_of=None):
         "account_rows": account_rows,
         "account_count": len(accounts),
         "consolidated_balance": consolidated_balance,
+        "previous_balance": previous_balance,
+        "previous_as_of": previous_as_of,
         "projection_rows": projection["rows"],
         "negative_projection_rows": [row for row in projection["rows"] if row["balance"] < ZERO],
         "projected_consolidated_balance": projection["total"],

@@ -13,7 +13,7 @@ from django.conf import settings
 from django.contrib.auth import login as auth_login
 from django.contrib import messages
 from django.db import transaction
-from django.db.models import Max, Q
+from django.db.models import Max, Min, Q
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -25,7 +25,7 @@ from django.utils import timezone
 
 from .forms import CardInvoicePaymentForm, CardPurchaseForm, CardTransactionForm, CategoryForm, ConversationEntryTextForm, CsvImportCategoryRuleForm, CsvImportMappingForm, CsvImportUploadForm, DebtForm, DebtPaymentForm, FinancialAccountForm, FinancialGoalForm, GoalContributionForm, FinancialMovementForm, MonthlyBudgetForm, MonthlyBudgetRecurrenceForm, PaymentCardForm, PrepaidCardEntryForm, ProfileEditForm, RecurringMovementForm, RegistrationForm
 from .models import CardInvoice, CardInvoiceAudit, CardInvoiceLine, CardInvoicePayment, CardInvoicePaymentAudit, CardPurchase, CardPurchaseAudit, CardTransaction, CardTransactionAudit, Category, CsvImportBatch, CsvImportCategoryRule, Debt, DebtAudit, DebtPayment, DebtPaymentAudit, FinancialAccount, FinancialAccountAudit, FinancialGoal, GoalContribution, GoalContributionAudit, FinancialMovement, FinancialMovementAudit, MonthlyBudget, MonthlyBudgetRecurrence, PaymentCard, PrepaidCardEntry, PrepaidCardEntryAudit, RecurringMovement, RecurringMovementAudit
-from .services import account_reconciliation, charts_snapshot, dashboard_snapshot, financial_report_snapshot, monthly_budget_snapshot, upcoming_obligations
+from .services import account_reconciliation, charts_snapshot, consolidated_balance_as_of, dashboard_snapshot, financial_report_snapshot, monthly_budget_snapshot, upcoming_obligations
 from .movement_filters import filter_movements
 from .recurring_services import generate_for_month, generate_next, next_competence, stop_recurring
 from .card_services import card_statement_snapshot, installment_schedule, invoice_dates, prepaid_card_balance
@@ -3442,6 +3442,20 @@ def movement_list(request):
         value for key, value in request.GET.items() if key not in ("page", "todos") and value
     )
 
+    cleaned_filters = filter_form.cleaned_data if (filter_form.is_bound and filter_form.is_valid()) else {}
+    anchor_start = cleaned_filters.get("de")
+    if anchor_start is None:
+        anchor_start = FinancialMovement.objects.filter(user=request.user).aggregate(
+            first_date=Min("competence_date")
+        )["first_date"]
+    previous_as_of = None
+    previous_balance = Decimal("0.00")
+    if anchor_start is not None:
+        previous_as_of = anchor_start - timedelta(days=1)
+        previous_balance = consolidated_balance_as_of(
+            request.user, previous_as_of, account=cleaned_filters.get("conta")
+        )
+
     return render(request, "dashboard/movements.html", {
         "movements": page_obj.object_list,
         "page_obj": page_obj,
@@ -3453,6 +3467,8 @@ def movement_list(request):
         "result_entries": totals["entries"],
         "result_expenses": totals["expenses"],
         "result_transfers": totals["transfers"],
+        "previous_balance": previous_balance,
+        "previous_as_of": previous_as_of,
     })
 
 

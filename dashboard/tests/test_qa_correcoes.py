@@ -643,3 +643,59 @@ class MovementCreateShortcutTests(QACorrecoesBase):
         self.assertEqual(initial["category"], self.expense_category.pk)
         self.assertEqual(initial["amount"], Decimal("123.45"))
         self.assertEqual(initial["competence_date"], date(2027, 1, 1))
+
+
+class PreviousBalanceTests(QACorrecoesBase):
+    """Saldo anterior: saldo real nas contas no fim do mês anterior ao exibido
+    (sobra transportada), no Painel (total e por conta) e nas Movimentações."""
+
+    def setUp(self):
+        super().setUp()
+        self.client.force_login(self.user)
+        # Conta QA da base: abertura de R$ 500,00 em 01/01/2026.
+        FinancialMovement.objects.create(
+            user=self.user, description="Receita jan", amount=Decimal("200.00"),
+            movement_type=FinancialMovement.MovementType.INCOME,
+            status=FinancialMovement.Status.CONFIRMED,
+            competence_date=date(2026, 1, 10), settlement_date=date(2026, 1, 10),
+            account=self.account, category=self.income_category,
+        )
+        FinancialMovement.objects.create(
+            user=self.user, description="Despesa fev", amount=Decimal("50.00"),
+            movement_type=FinancialMovement.MovementType.EXPENSE,
+            status=FinancialMovement.Status.CONFIRMED,
+            competence_date=date(2026, 2, 5), settlement_date=date(2026, 2, 5),
+            account=self.account, category=self.expense_category,
+        )
+
+    def test_dashboard_previous_balance_consolidated_and_per_account(self):
+        snapshot = dashboard_snapshot(self.user, 2026, 3, as_of=date(2026, 12, 15))
+        self.assertEqual(snapshot["previous_as_of"], date(2026, 2, 28))
+        self.assertEqual(snapshot["previous_balance"], Decimal("650.00"))
+        row = next(r for r in snapshot["account_rows"] if r["account"].pk == self.account.pk)
+        self.assertEqual(row["previous_balance"], Decimal("650.00"))
+        projection_row = next(r for r in snapshot["projection_rows"] if r["account"].pk == self.account.pk)
+        self.assertEqual(projection_row["previous_balance"], Decimal("650.00"))
+
+    def test_dashboard_previous_balance_excludes_current_month(self):
+        snapshot = dashboard_snapshot(self.user, 2026, 2, as_of=date(2026, 12, 15))
+        self.assertEqual(snapshot["previous_as_of"], date(2026, 1, 31))
+        self.assertEqual(snapshot["previous_balance"], Decimal("700.00"))
+
+    def test_movement_list_previous_balance_before_period(self):
+        response = self.client.get(f"{reverse('movement_list')}?de=2026-03-01&ate=2026-03-31")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["previous_as_of"], date(2026, 2, 28))
+        self.assertEqual(response.context["previous_balance"], Decimal("650.00"))
+        self.assertContains(response, "Saldo anterior")
+
+    def test_movement_list_previous_balance_scoped_to_account(self):
+        other = FinancialAccount.objects.create(
+            user=self.user, name="Outra Conta QA", account_type=FinancialAccount.AccountType.BANK,
+            opening_balance=Decimal("80.00"), opening_date=date(2026, 1, 1),
+        )
+        response = self.client.get(
+            f"{reverse('movement_list')}?de=2026-03-01&ate=2026-03-31&conta={other.pk}"
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["previous_balance"], Decimal("80.00"))
