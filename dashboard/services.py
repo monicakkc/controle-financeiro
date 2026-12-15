@@ -82,14 +82,25 @@ def _balances_as_of(user, accounts, as_of):
     return balances
 
 
-def consolidated_balance_as_of(user, as_of, account=None):
-    """Saldo real consolidado (ou de uma conta) no fim de `as_of` — base do 'saldo anterior'."""
+def balances_before(user, period_start, accounts):
+    """Saldos reais no início de `period_start` (transportados do período anterior).
+
+    Contas abertas exatamente em `period_start` entram com o saldo de abertura:
+    é o dinheiro que já está lá quando o mês começa."""
+    balances = _balances_as_of(user, accounts, period_start - timedelta(days=1))
+    for account in accounts:
+        if account.opening_date == period_start:
+            balances[account.pk] += account.opening_balance
+    return balances
+
+
+def consolidated_balance_before(user, period_start, account=None):
+    """Saldo anterior consolidado (ou de uma conta) no início de `period_start`."""
     if account is not None:
         accounts = [account]
     else:
         accounts = list(FinancialAccount.objects.filter(user=user, is_active=True))
-    balances = _balances_as_of(user, accounts, as_of)
-    return sum(balances.values(), ZERO)
+    return sum(balances_before(user, period_start, accounts).values(), ZERO)
 
 
 def _cash_flow_projection(user, accounts, selected_year, selected_month, as_of):
@@ -232,7 +243,7 @@ def dashboard_snapshot(user, year, month, as_of=None):
     accounts = list(FinancialAccount.objects.filter(user=user, is_active=True).order_by("name"))
     balances = _balances_as_of(user, accounts, as_of)
     previous_as_of = period_start - timedelta(days=1)
-    previous_balances = _balances_as_of(user, accounts, previous_as_of)
+    previous_balances = balances_before(user, period_start, accounts)
     previous_balance = sum(previous_balances.values(), ZERO)
 
     account_rows = [

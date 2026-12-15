@@ -25,7 +25,7 @@ from django.utils import timezone
 
 from .forms import CardInvoicePaymentForm, CardPurchaseForm, CardTransactionForm, CategoryForm, ConversationEntryTextForm, CsvImportCategoryRuleForm, CsvImportMappingForm, CsvImportUploadForm, DebtForm, DebtPaymentForm, FinancialAccountForm, FinancialGoalForm, GoalContributionForm, FinancialMovementForm, MonthlyBudgetForm, MonthlyBudgetRecurrenceForm, PaymentCardForm, PrepaidCardEntryForm, ProfileEditForm, RecurringMovementForm, RegistrationForm
 from .models import CardInvoice, CardInvoiceAudit, CardInvoiceLine, CardInvoicePayment, CardInvoicePaymentAudit, CardPurchase, CardPurchaseAudit, CardTransaction, CardTransactionAudit, Category, CsvImportBatch, CsvImportCategoryRule, Debt, DebtAudit, DebtPayment, DebtPaymentAudit, FinancialAccount, FinancialAccountAudit, FinancialGoal, GoalContribution, GoalContributionAudit, FinancialMovement, FinancialMovementAudit, MonthlyBudget, MonthlyBudgetRecurrence, PaymentCard, PrepaidCardEntry, PrepaidCardEntryAudit, RecurringMovement, RecurringMovementAudit
-from .services import account_reconciliation, charts_snapshot, consolidated_balance_as_of, dashboard_snapshot, financial_report_snapshot, monthly_budget_snapshot, upcoming_obligations
+from .services import account_reconciliation, charts_snapshot, consolidated_balance_before, dashboard_snapshot, financial_report_snapshot, monthly_budget_snapshot, upcoming_obligations
 from .movement_filters import filter_movements
 from .recurring_services import generate_for_month, generate_next, next_competence, stop_recurring
 from .card_services import card_statement_snapshot, installment_schedule, invoice_dates, prepaid_card_balance
@@ -3452,8 +3452,8 @@ def movement_list(request):
     previous_balance = Decimal("0.00")
     if anchor_start is not None:
         previous_as_of = anchor_start - timedelta(days=1)
-        previous_balance = consolidated_balance_as_of(
-            request.user, previous_as_of, account=cleaned_filters.get("conta")
+        previous_balance = consolidated_balance_before(
+            request.user, anchor_start, account=cleaned_filters.get("conta")
         )
 
     return render(request, "dashboard/movements.html", {
