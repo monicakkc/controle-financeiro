@@ -679,6 +679,43 @@ tbody tr:hover {
   box-shadow: 0 0 0 3px rgba(229, 173, 56, 0.35);
 }
 
+.password-field {
+  position: relative;
+}
+
+.password-field input {
+  width: 100%;
+  padding-right: 2.9rem;
+}
+
+.password-toggle {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  color: rgba(244, 241, 236, 0.75);
+  cursor: pointer;
+}
+
+.password-toggle:hover,
+.password-toggle:focus-visible {
+  color: #e5ad38;
+}
+
+.password-toggle:focus-visible {
+  outline: 2px solid #e5ad38;
+  outline-offset: 1px;
+}
+
 .login-footnote {
   color: rgba(244, 241, 236, 0.55);
 }

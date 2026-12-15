@@ -8,10 +8,26 @@
     <h1>Que bom ter você por aqui.</h1>
     <p class="login-intro">Entre para acompanhar sua vida financeira com calma e clareza.</p>
     {% if form.errors %}<div class="form-error" role="alert">Usuário ou senha não conferem. Tente novamente.</div>{% endif %}
-    <form method="post" class="login-form">{% csrf_token %}<label for="id_username">Usuário</label>{{ form.username }}<label for="id_password">Senha</label>{{ form.password }}<input type="hidden" name="next" value="{{ next }}"><button type="submit" class="primary-button">Entrar</button></form>
+    <form method="post" class="login-form">{% csrf_token %}<label for="id_username">Usuário</label>{{ form.username }}<label for="id_password">Senha</label><div class="password-field">{{ form.password }}<button type="button" class="password-toggle" id="password-toggle" aria-label="Mostrar senha" aria-pressed="false"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/><line class="eye-slash" x1="4" y1="4" x2="20" y2="20" style="display:none"/></svg></button></div><input type="hidden" name="next" value="{{ next }}"><button type="submit" class="primary-button">Entrar</button></form>
     {% if demo_mode %}<div class="demo-box" role="note"><strong>Modo demonstração</strong><span>Dados 100% fictícios para conhecer o sistema.</span><span>Usuário: <strong>demo</strong> · Senha: <strong>Demo#2026Ficticia</strong></span></div>{% endif %}
     <p class="login-links"><a href="{% url 'password_reset' %}">Esqueci minha senha</a>{% if allow_registration %}<span aria-hidden="true">·</span><a href="{% url 'register' %}">Criar conta</a>{% endif %}</p>
     <p class="login-footnote">Acesso protegido. Seus dados financeiros são privados.</p>
   </section>
 </main>
+<script>
+  (() => {
+    const input = document.getElementById("id_password");
+    const toggle = document.getElementById("password-toggle");
+    if (!input || !toggle) return;
+    toggle.addEventListener("click", () => {
+      const show = input.type === "password";
+      input.type = show ? "text" : "password";
+      toggle.setAttribute("aria-pressed", String(show));
+      toggle.setAttribute("aria-label", show ? "Ocultar senha" : "Mostrar senha");
+      const slash = toggle.querySelector(".eye-slash");
+      if (slash) slash.style.display = show ? "" : "none";
+      input.focus();
+    });
+  })();
+</script>
 {% endblock %}
