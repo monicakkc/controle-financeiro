@@ -116,6 +116,45 @@ class AdjustmentDirectionTests(QACorrecoesBase):
         self.assertFalse(form.is_valid())
         self.assertIn("adjustment_direction", form.errors)
 
+    def test_form_requires_account_for_adjustment(self):
+        form = FinancialMovementForm(
+            {
+                "description": "Ajuste QA", "movement_type": "adjustment", "amount": "10.00",
+                "adjustment_direction": "increase",
+                "competence_date": "2026-06-08", "settlement_date": "2026-06-08",
+                "status": "confirmed",
+            },
+            user=self.user,
+        )
+        self.assertFalse(form.is_valid())
+        self.assertIn("account", form.errors)
+
+    def test_confirmed_adjustment_defaults_settlement_to_competence(self):
+        form = FinancialMovementForm(
+            {
+                "description": "Ajuste QA", "movement_type": "adjustment", "amount": "10.00",
+                "adjustment_direction": "increase",
+                "competence_date": "2026-06-08",
+                "account": str(self.account.pk), "status": "confirmed",
+            },
+            user=self.user,
+        )
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.cleaned_data["settlement_date"], date(2026, 6, 8))
+
+    def test_planned_adjustment_keeps_empty_settlement(self):
+        form = FinancialMovementForm(
+            {
+                "description": "Ajuste QA", "movement_type": "adjustment", "amount": "10.00",
+                "adjustment_direction": "decrease",
+                "competence_date": "2026-06-08",
+                "account": str(self.account.pk), "status": "planned",
+            },
+            user=self.user,
+        )
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertIsNone(form.cleaned_data["settlement_date"])
+
     def test_transfer_same_account_shows_single_message(self):
         """F10: nada de mensagens duplicadas de transferência no formulário."""
         form = FinancialMovementForm(

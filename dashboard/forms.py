@@ -278,6 +278,18 @@ class FinancialMovementForm(forms.ModelForm):
                     "adjustment_direction",
                     "Informe se este ajuste aumenta ou reduz o saldo da conta.",
                 )
+            # Ajuste sem conta — ou confirmado sem liquidação — salvava sem
+            # mexer no saldo (parecia não funcionar). Conta é obrigatória e,
+            # confirmado, a liquidação assume a competência para valer já.
+            if not cleaned.get("account"):
+                self.add_error("account", "Informe a conta que será ajustada.")
+            if (
+                cleaned.get("status")
+                in (FinancialMovement.Status.CONFIRMED, FinancialMovement.Status.RECONCILED)
+                and not cleaned.get("settlement_date")
+                and cleaned.get("competence_date")
+            ):
+                cleaned["settlement_date"] = cleaned["competence_date"]
         else:
             cleaned["adjustment_direction"] = None
 
