@@ -1529,6 +1529,41 @@ def _mark_purchase_realized(request, purchase):
     )
 
 
+def _mark_purchase_planned(request, purchase):
+    """Reverte compra parcelada (e parcelas não canceladas) para prevista, com auditoria."""
+    before = card_purchase_snapshot(purchase)
+    rows = list(purchase.installments.select_for_update().exclude(status=CardTransaction.Status.CANCELLED))
+    purchase.status = CardPurchase.Status.PLANNED
+    purchase.save(update_fields=["status", "updated_at"])
+    for row in rows:
+        if row.status == CardTransaction.Status.PLANNED:
+            continue
+        row_before = card_transaction_snapshot(row)
+        row.status = CardTransaction.Status.PLANNED
+        row.save(update_fields=["status", "updated_at"])
+        CardTransactionAudit.objects.create(
+            user=request.user,
+            transaction=row,
+            action=CardTransactionAudit.Action.UPDATED,
+            before=row_before,
+            after=card_transaction_snapshot(row),
+        )
+    CardPurchaseAudit.objects.create(
+        user=request.user,
+        purchase=purchase,
+        action=CardPurchaseAudit.Action.UPDATED,
+        before=before,
+        after=card_purchase_snapshot(purchase),
+    )
+
+
+def _purchase_has_closed_invoice(purchase):
+    return purchase.installments.filter(
+        invoice_lines__invoice__is_cancelled=False,
+        invoice_lines__invoice__payment__is_cancelled=False,
+    ).exists()
+
+
 @login_required
 @require_POST
 def budget_launch_card_purchase(request, purchase_id):
@@ -1583,6 +1618,8 @@ def budget_launch_account_movement(request):
             settlement_date=competence,
             account=account,
             category=category,
+            external_source="budget_launch",
+            external_reference=f"{category.pk}:{year}-{month}:{account.pk}",
         )
         FinancialMovementAudit.objects.create(
             user=request.user,
@@ -1626,6 +1663,14 @@ def budget_launch_realized(request):
 
     if dest_type == "account":
         account = get_object_or_404(FinancialAccount, user=request.user, pk=dest_id)
+        external_reference = f"{category.pk}:{year}-{month}:{account.pk}"
+        already = FinancialMovement.objects.filter(
+            user=request.user, external_source="budget_launch",
+            external_reference=external_reference, status=FinancialMovement.Status.CONFIRMED,
+        ).exists()
+        if already:
+            messages.error(request, "Este lançamento já está como realizado nesta conta neste mês.")
+            return redirect(f"{reverse('budget_list')}?{query}")
         with transaction.atomic():
             movement = FinancialMovement.objects.create(
                 user=request.user, description=description, amount=amount,
@@ -1633,6 +1678,7 @@ def budget_launch_realized(request):
                 status=FinancialMovement.Status.CONFIRMED,
                 competence_date=competence, settlement_date=competence,
                 account=account, category=category,
+                external_source="budget_launch", external_reference=external_reference,
             )
             FinancialMovementAudit.objects.create(
                 user=request.user, movement=movement,
@@ -1657,16 +1703,35 @@ def budget_launch_realized(request):
         purchase = get_object_or_404(
             CardPurchase, user=request.user, pk=purchase_id, status=CardPurchase.Status.PLANNED,
         )
-        if purchase.card_id != card.pk:
-            purchase = None  # destino trocado no modal: cria compra nova no cartão escolhido
-        elif _purchase_plan_is_locked(purchase):
+        if _purchase_plan_is_locked(purchase):
             messages.error(request, "Esta compra tem parcelas em fatura fechada e não pode ser realizada por aqui.")
             return redirect(f"{reverse('budget_list')}?{query}")
+        # Destino trocado no modal: a compra é movida para o cartão escolhido
+        # (tratado no bloco atômico abaixo), nunca duplicada.
     else:
         purchase = None
 
     if purchase is not None:
         with transaction.atomic():
+            if purchase.card_id != card.pk:
+                move_before = card_purchase_snapshot(purchase)
+                purchase.card = card
+                purchase.save(update_fields=["card", "updated_at"])
+                for row in purchase.installments.exclude(status=CardTransaction.Status.CANCELLED):
+                    if row.card_id == card.pk:
+                        continue
+                    row_before = card_transaction_snapshot(row)
+                    row.card = card
+                    row.save(update_fields=["card", "updated_at"])
+                    CardTransactionAudit.objects.create(
+                        user=request.user, transaction=row, action=CardTransactionAudit.Action.UPDATED,
+                        before=row_before, after=card_transaction_snapshot(row),
+                    )
+                CardPurchaseAudit.objects.create(
+                    user=request.user, purchase=purchase, action=CardPurchaseAudit.Action.UPDATED,
+                    before=move_before, after=card_purchase_snapshot(purchase),
+                )
+                purchase.refresh_from_db()
             if purchase.installment_count == 1:
                 tx = purchase.installments.filter(status=CardTransaction.Status.PLANNED).first()
                 purchase.description = description
@@ -1692,9 +1757,8 @@ def budget_launch_realized(request):
             CardTransaction, user=request.user, pk=transaction_id,
             status=CardTransaction.Status.PLANNED, purchase_plan__isnull=True,
         )
-        if tx.card_id != card.pk:
-            tx = None
-        else:
+        if True:
+            # Destino trocado no modal: a compra avulsa é movida para o cartão escolhido.
             locked = CardInvoice.objects.filter(
                 user=request.user, card_id=tx.card_id, is_cancelled=False,
                 period_start__lte=tx.purchase_date, closing_date__gte=tx.purchase_date,
@@ -1704,11 +1768,12 @@ def budget_launch_realized(request):
                 return redirect(f"{reverse('budget_list')}?{query}")
             with transaction.atomic():
                 before = card_transaction_snapshot(tx)
+                tx.card = card
                 tx.description = description
                 tx.amount = amount
                 tx.purchase_date = competence
                 tx.status = CardTransaction.Status.CONFIRMED
-                tx.save(update_fields=["description", "amount", "purchase_date", "status", "updated_at"])
+                tx.save(update_fields=["card", "description", "amount", "purchase_date", "status", "updated_at"])
                 CardTransactionAudit.objects.create(
                     user=request.user, transaction=tx, action=CardTransactionAudit.Action.UPDATED,
                     before=before, after=card_transaction_snapshot(tx),
@@ -1735,6 +1800,68 @@ def budget_launch_realized(request):
             after=card_purchase_snapshot(new_purchase),
         )
     messages.success(request, f"Compra realizada no cartão {card.name}: {description}.")
+    return redirect(f"{reverse('budget_list')}?{query}")
+
+
+@login_required
+@require_POST
+def budget_revert_card_purchase(request, purchase_id):
+    """Desmarcar realizado (cartão parcelado): compra e parcelas voltam a previstas."""
+    purchase = get_object_or_404(
+        CardPurchase, user=request.user, pk=purchase_id, status=CardPurchase.Status.CONFIRMED
+    )
+    query = urlencode({"mes": purchase.purchase_date.month, "ano": purchase.purchase_date.year})
+    if _purchase_has_closed_invoice(purchase):
+        messages.error(request, "Esta compra está em fatura fechada/paga e não pode voltar para prevista por aqui.")
+        return redirect(f"{reverse('budget_list')}?{query}")
+    with transaction.atomic():
+        _mark_purchase_planned(request, purchase)
+    messages.success(request, f"Compra “{purchase.description}” voltou para prevista no cartão {purchase.card.name}.")
+    return redirect(f"{reverse('budget_list')}?{query}")
+
+
+@login_required
+@require_POST
+def budget_revert_card_transaction(request, transaction_id):
+    tx = get_object_or_404(
+        CardTransaction, user=request.user, pk=transaction_id,
+        status=CardTransaction.Status.CONFIRMED, purchase_plan__isnull=True,
+    )
+    query = urlencode({"mes": tx.purchase_date.month, "ano": tx.purchase_date.year})
+    if tx.invoice_lines.filter(invoice__is_cancelled=False).exists():
+        messages.error(request, "Esta compra está em fatura fechada e não pode voltar para prevista por aqui.")
+        return redirect(f"{reverse('budget_list')}?{query}")
+    with transaction.atomic():
+        before = card_transaction_snapshot(tx)
+        tx.status = CardTransaction.Status.PLANNED
+        tx.save(update_fields=["status", "updated_at"])
+        CardTransactionAudit.objects.create(
+            user=request.user, transaction=tx, action=CardTransactionAudit.Action.UPDATED,
+            before=before, after=card_transaction_snapshot(tx),
+        )
+    messages.success(request, f"Compra “{tx.description}” voltou para prevista no cartão {tx.card.name}.")
+    return redirect(f"{reverse('budget_list')}?{query}")
+
+
+@login_required
+@require_POST
+def budget_revert_account_movement(request, movement_id):
+    """Desmarcar realizado (conta): movimentação lançada pelo orçamento volta a prevista."""
+    movement = get_object_or_404(
+        FinancialMovement, user=request.user, pk=movement_id,
+        external_source="budget_launch", status=FinancialMovement.Status.CONFIRMED,
+    )
+    query = urlencode({"mes": movement.competence_date.month, "ano": movement.competence_date.year})
+    with transaction.atomic():
+        before = movement_snapshot(movement)
+        movement.status = FinancialMovement.Status.PLANNED
+        movement.settlement_date = None
+        movement.save(update_fields=["status", "settlement_date", "updated_at"])
+        FinancialMovementAudit.objects.create(
+            user=request.user, movement=movement, action=FinancialMovementAudit.Action.UPDATED,
+            before=before, after=movement_snapshot(movement),
+        )
+    messages.success(request, f"Lançamento “{movement.description}” voltou para previsto.")
     return redirect(f"{reverse('budget_list')}?{query}")
 
 

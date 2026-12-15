@@ -554,3 +554,59 @@ class BudgetCardLaunchTests(QACorrecoesBase):
         })
         self.assertEqual(response.status_code, 302)
         self.assertFalse(FinancialMovement.objects.filter(user=self.user, description="Fora do mês").exists())
+
+    def test_revert_card_purchase_returns_to_planned(self):
+        self.purchase.status = CardPurchase.Status.CONFIRMED
+        self.purchase.save()
+        self.tx.status = CardTransaction.Status.CONFIRMED
+        self.tx.save()
+        response = self.client.post(reverse("budget_revert_card_purchase", args=[self.purchase.pk]))
+        self.assertEqual(response.status_code, 302)
+        self.purchase.refresh_from_db()
+        self.tx.refresh_from_db()
+        self.assertEqual(self.purchase.status, CardPurchase.Status.PLANNED)
+        self.assertEqual(self.tx.status, CardTransaction.Status.PLANNED)
+
+    def test_revert_account_movement_returns_to_planned_without_settlement(self):
+        movement = FinancialMovement.objects.create(
+            user=self.user, description="Luz QA", amount=Decimal("150.00"),
+            movement_type=FinancialMovement.MovementType.EXPENSE,
+            status=FinancialMovement.Status.CONFIRMED,
+            competence_date=date(2027, 1, 15), settlement_date=date(2027, 1, 15),
+            account=self.account, category=self.expense_category,
+            external_source="budget_launch",
+            external_reference=f"{self.expense_category.pk}:2027-1:{self.account.pk}",
+        )
+        response = self.client.post(reverse("budget_revert_account_movement", args=[movement.pk]))
+        self.assertEqual(response.status_code, 302)
+        movement.refresh_from_db()
+        self.assertEqual(movement.status, FinancialMovement.Status.PLANNED)
+        self.assertIsNone(movement.settlement_date)
+
+    def test_unified_switching_card_moves_purchase_without_duplicating(self):
+        other_card = PaymentCard.objects.create(
+            user=self.user, name="Outro Cartão QA", card_type=PaymentCard.CardType.CREDIT,
+            credit_limit=Decimal("900.00"), closing_day=26, due_day=2, paying_account=self.account,
+        )
+        purchases_before = CardPurchase.objects.filter(user=self.user).count()
+        response = self.client.post(reverse("budget_launch_realized"), {
+            "category": str(self.expense_category.pk), "budget_month": "1", "budget_year": "2027",
+            "amount": "100.00", "competence_date": "2027-01-10", "description": "Combustível QA",
+            "destination": f"card:{other_card.pk}",
+            "purchase_id": str(self.purchase.pk), "transaction_id": "",
+        })
+        self.assertEqual(response.status_code, 302)
+        self.purchase.refresh_from_db()
+        self.assertEqual(self.purchase.card_id, other_card.pk)
+        self.assertEqual(self.purchase.status, CardPurchase.Status.CONFIRMED)
+        self.assertEqual(CardPurchase.objects.filter(user=self.user).count(), purchases_before)
+
+    def test_snapshot_flags_realized_card_purchase(self):
+        self.purchase.status = CardPurchase.Status.CONFIRMED
+        self.purchase.save()
+        self.tx.status = CardTransaction.Status.CONFIRMED
+        self.tx.save()
+        snapshot = monthly_budget_snapshot(self.user, 2027, 1, as_of=date(2026, 12, 15))
+        row = next(r for r in snapshot["rows"] if r["budget"].category_id == self.expense_category.pk)
+        self.assertEqual(row["realized_card_purchase_id"], self.purchase.pk)
+        self.assertIn("Combustível QA", row["realized_card_summary"])

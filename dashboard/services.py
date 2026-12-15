@@ -370,6 +370,39 @@ def monthly_budget_snapshot(user, year, month, as_of=None):
     hist_mov_dest = _destinations(
         {"category_id": r["category_id"], "key": (r["account_id"], r["account__name"])} for r in hist_movements
     )
+    # Estado já realizado neste mês por categoria (para o botão liga/desliga):
+    # compras confirmadas (via parcelas) e movimentações lançadas pelo orçamento.
+    confirmed_card_txs = CardTransaction.objects.filter(
+        user=user,
+        status=CardTransaction.Status.CONFIRMED,
+        purchase_date__gte=start,
+        purchase_date__lt=end,
+        category_id__in=row_category_ids,
+    ).values("category_id", "purchase_plan_id", "id", "description", "amount", "purchase_date", "card__name")
+    realized_card_by_category = {}
+    for item in confirmed_card_txs:
+        entry = realized_card_by_category.setdefault(
+            item["category_id"], {"plan_ids": set(), "txs": []}
+        )
+        if item["purchase_plan_id"]:
+            entry["plan_ids"].add(item["purchase_plan_id"])
+        entry["txs"].append(item)
+    budget_launch_movements = (
+        FinancialMovement.objects.filter(
+            user=user,
+            external_source="budget_launch",
+            status=FinancialMovement.Status.CONFIRMED,
+            competence_date__gte=start,
+            competence_date__lt=end,
+            category_id__in=row_category_ids,
+        )
+        .select_related("account")
+        .order_by("-created_at")
+    )
+    realized_account_by_category = {}
+    for movement in budget_launch_movements:
+        realized_account_by_category.setdefault(movement.category_id, movement)
+
     hist_cards = CardTransaction.objects.filter(
         user=user, category_id__in=row_category_ids,
     ).values("category_id", "card__name", "card_id")
@@ -471,6 +504,34 @@ def monthly_budget_snapshot(user, year, month, as_of=None):
             "planned_card_date": planned_card_date,
             "planned_card_description": planned_card_description,
             "launch_destination": destination,
+            "realized_card_purchase_id": (
+                next(iter(realized_card_by_category[category.pk]["plan_ids"]))
+                if len(realized_card_by_category.get(category.pk, {}).get("plan_ids", set())) == 1
+                else None
+            ),
+            "realized_card_transaction_id": (
+                realized_card_by_category[category.pk]["txs"][0]["id"]
+                if category.pk in realized_card_by_category
+                and not realized_card_by_category[category.pk]["plan_ids"]
+                and len(realized_card_by_category[category.pk]["txs"]) == 1
+                else None
+            ),
+            "realized_card_summary": (
+                (
+                    lambda tx: (
+                        f"{tx['description']} · R$ {tx['amount']} · "
+                        f"Cartão {tx['card__name']} · {tx['purchase_date']}"
+                    )
+                )(realized_card_by_category[category.pk]["txs"][0])
+                if category.pk in realized_card_by_category and realized_card_by_category[category.pk]["txs"]
+                else None
+            ),
+            "realized_account_movement": realized_account_by_category.get(category.pk),
+            "realized_account_movement_id": (
+                realized_account_by_category[category.pk].pk
+                if category.pk in realized_account_by_category
+                else None
+            ),
         })
 
     return {
