@@ -22,11 +22,12 @@ from dashboard.models import (
     FinancialAccount,
     FinancialAccountAudit,
     FinancialMovement,
+    MonthlyBudget,
     PaymentCard,
     PrepaidCardEntry,
 )
 from dashboard.movement_filters import filter_movements
-from dashboard.services import _delta_percent, dashboard_snapshot
+from dashboard.services import _delta_percent, dashboard_snapshot, monthly_budget_snapshot
 from dashboard.views import _preview_csv_batch
 
 
@@ -381,3 +382,60 @@ class DuplicateGuardTests(QACorrecoesBase):
         })
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Já existe uma conta com este nome")
+
+
+class BudgetCardLaunchTests(QACorrecoesBase):
+    """'Lançar realizado' do orçamento: despesa de cartão marca a compra, sem duplicar."""
+
+    def setUp(self):
+        super().setUp()
+        self.card = PaymentCard.objects.create(
+            user=self.user, name="Cartão QA", card_type=PaymentCard.CardType.CREDIT,
+            credit_limit=Decimal("2000.00"), closing_day=26, due_day=2, paying_account=self.account,
+        )
+        self.purchase = CardPurchase.objects.create(
+            user=self.user, card=self.card, category=self.expense_category,
+            description="Combustível QA", total_amount=Decimal("100.00"),
+            purchase_date=date(2027, 1, 10), installment_count=1,
+            status=CardPurchase.Status.PLANNED,
+        )
+        self.tx = CardTransaction.objects.create(
+            user=self.user, purchase_plan=self.purchase, card=self.card,
+            category=self.expense_category, description="Combustível QA",
+            amount=Decimal("100.00"), purchase_date=date(2027, 1, 10),
+            installment_number=1, installment_count=1, status=CardTransaction.Status.PLANNED,
+        )
+        MonthlyBudget.objects.create(
+            user=self.user, category=self.expense_category, year=2027, month=1, amount=Decimal("300.00"),
+        )
+        self.client.force_login(self.user)
+
+    def test_snapshot_flags_single_planned_card_purchase(self):
+        snapshot = monthly_budget_snapshot(self.user, 2027, 1, as_of=date(2026, 12, 15))
+        row = next(r for r in snapshot["rows"] if r["budget"].category_id == self.expense_category.pk)
+        self.assertEqual(row["planned_card_purchase_id"], self.purchase.pk)
+        self.assertEqual(row["planned_card_count"], 1)
+
+    def test_post_marks_purchase_and_installments_realized_without_bank_movement(self):
+        movements_before = FinancialMovement.objects.filter(user=self.user).count()
+        response = self.client.post(reverse("budget_launch_card_purchase", args=[self.purchase.pk]))
+        self.assertEqual(response.status_code, 302)
+        self.purchase.refresh_from_db()
+        self.tx.refresh_from_db()
+        self.assertEqual(self.purchase.status, CardPurchase.Status.CONFIRMED)
+        self.assertEqual(self.tx.status, CardTransaction.Status.CONFIRMED)
+        self.assertEqual(FinancialMovement.objects.filter(user=self.user).count(), movements_before)
+        self.assertGreaterEqual(self.purchase.audit_entries.count(), 1)
+
+        # Repetir não encontra mais a compra como prevista.
+        response = self.client.post(reverse("budget_launch_card_purchase", args=[self.purchase.pk]))
+        self.assertEqual(response.status_code, 404)
+
+    def test_only_post_and_owner(self):
+        response = self.client.get(reverse("budget_launch_card_purchase", args=[self.purchase.pk]))
+        self.assertEqual(response.status_code, 405)
+        other = Client()
+        other.force_login(get_user_model().objects.create_user(
+            username="qa-outro2", password="qa-other-password"))
+        response = other.post(reverse("budget_launch_card_purchase", args=[self.purchase.pk]))
+        self.assertEqual(response.status_code, 404)

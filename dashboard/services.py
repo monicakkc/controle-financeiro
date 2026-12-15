@@ -322,6 +322,23 @@ def monthly_budget_snapshot(user, year, month, as_of=None):
             key = (item["category_id"], FinancialMovement.MovementType.EXPENSE)
             actuals[key] = actuals.get(key, ZERO) + (item["total"] or ZERO)
 
+    # Compras previstas no cartão neste mês, por categoria: decide o destino do
+    # botão "Lançar realizado" do orçamento (cartão x movimentação bancária).
+    planned_card_by_category = {}
+    planned_card_txs = CardTransaction.objects.filter(
+        user=user,
+        status=CardTransaction.Status.PLANNED,
+        purchase_date__gte=start,
+        purchase_date__lt=end,
+    ).values("category_id", "purchase_plan_id", "id")
+    for item in planned_card_txs:
+        entry = planned_card_by_category.setdefault(
+            item["category_id"], {"plan_ids": set(), "tx_ids": []}
+        )
+        if item["purchase_plan_id"]:
+            entry["plan_ids"].add(item["purchase_plan_id"])
+        entry["tx_ids"].append(item["id"])
+
     rows = []
     planned_income = actual_income = planned_expenses = actual_expenses = ZERO
     explicit_category_ids = {budget.category_id for budget in budgets}
@@ -351,7 +368,22 @@ def monthly_budget_snapshot(user, year, month, as_of=None):
             difference = budget.amount - actual
             planned_expenses += budget.amount
             actual_expenses += actual
-        rows.append({"budget": budget, "source": source, "actual": actual, "difference": difference})
+        planned_card = planned_card_by_category.get(category.pk, {"plan_ids": set(), "tx_ids": []})
+        rows.append({
+            "budget": budget,
+            "source": source,
+            "actual": actual,
+            "difference": difference,
+            "planned_card_purchase_id": (
+                next(iter(planned_card["plan_ids"])) if len(planned_card["plan_ids"]) == 1 else None
+            ),
+            "planned_card_transaction_id": (
+                planned_card["tx_ids"][0]
+                if not planned_card["plan_ids"] and len(planned_card["tx_ids"]) == 1
+                else None
+            ),
+            "planned_card_count": len(planned_card["plan_ids"]) or len(planned_card["tx_ids"]),
+        })
 
     return {
         "rows": rows,

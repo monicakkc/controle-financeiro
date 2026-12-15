@@ -1499,6 +1499,48 @@ def budget_recurrence_list(request):
 
 
 @login_required
+@require_POST
+def budget_launch_card_purchase(request, purchase_id):
+    """Botão 'Lançar realizado' do orçamento para despesa que vai no cartão:
+    marca a compra prevista (e suas parcelas) como realizada, sem criar
+    movimentação bancária duplicada."""
+    purchase = get_object_or_404(
+        CardPurchase, user=request.user, pk=purchase_id, status=CardPurchase.Status.PLANNED
+    )
+    query = urlencode({"mes": purchase.purchase_date.month, "ano": purchase.purchase_date.year})
+    if _purchase_plan_is_locked(purchase):
+        messages.error(request, "Esta compra tem parcelas em fatura fechada e não pode ser realizada por aqui.")
+        return redirect(f"{reverse('budget_list')}?{query}")
+    with transaction.atomic():
+        before = card_purchase_snapshot(purchase)
+        rows = list(purchase.installments.select_for_update().exclude(status=CardTransaction.Status.CANCELLED))
+        purchase.status = CardPurchase.Status.CONFIRMED
+        purchase.save(update_fields=["status", "updated_at"])
+        for row in rows:
+            if row.status == CardTransaction.Status.CONFIRMED:
+                continue
+            row_before = card_transaction_snapshot(row)
+            row.status = CardTransaction.Status.CONFIRMED
+            row.save(update_fields=["status", "updated_at"])
+            CardTransactionAudit.objects.create(
+                user=request.user,
+                transaction=row,
+                action=CardTransactionAudit.Action.UPDATED,
+                before=row_before,
+                after=card_transaction_snapshot(row),
+            )
+        CardPurchaseAudit.objects.create(
+            user=request.user,
+            purchase=purchase,
+            action=CardPurchaseAudit.Action.UPDATED,
+            before=before,
+            after=card_purchase_snapshot(purchase),
+        )
+    messages.success(request, f"Compra “{purchase.description}” marcada como realizada no cartão.")
+    return redirect(f"{reverse('budget_list')}?{query}")
+
+
+@login_required
 def budget_recurrence_create(request):
     form = MonthlyBudgetRecurrenceForm(request.POST or None, user=request.user)
     if request.method == "POST" and form.is_valid():
