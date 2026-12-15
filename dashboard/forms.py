@@ -536,12 +536,13 @@ class CardTransactionForm(forms.ModelForm):
             ).exists()
             if original_locked:
                 self.add_error("purchase_date", "Esta compra pertence a uma fatura fechada e não pode ser editada.")
-        if purchase_date:
+        if purchase_date and self.instance._state.adding:
+            # Na criação, mês futuro é previsão. Na edição, vale a situação
+            # escolhida — senão "Realizada" em mês futuro não pegava. (O PK já
+            # vem preenchido no objeto novo, por isso _state.adding.)
             today = timezone.localdate()
             if (purchase_date.year, purchase_date.month) > (today.year, today.month):
                 cleaned["status"] = CardTransaction.Status.PLANNED
-            elif not self.instance.pk:
-                cleaned["status"] = CardTransaction.Status.CONFIRMED
         card = cleaned.get("card")
         amount = cleaned.get("amount")
         if cleaned.get("status") == CardTransaction.Status.CONFIRMED and card is not None and card.credit_limit and amount:
@@ -616,10 +617,12 @@ class CardPurchaseForm(forms.ModelForm):
         installment_count = cleaned.get("installment_count")
         if total_amount is not None and installment_count and total_amount < Decimal(installment_count) / Decimal("100"):
             self.add_error("installment_count", "O valor total precisa cobrir pelo menos R$ 0,01 em cada parcela.")
-        if purchase_date and (purchase_date.year, purchase_date.month) > (timezone.localdate().year, timezone.localdate().month):
-            cleaned["status"] = CardPurchase.Status.PLANNED
-        elif not self.instance.pk and purchase_date:
-            cleaned["status"] = CardPurchase.Status.CONFIRMED
+        if purchase_date and self.instance._state.adding:
+            # Na criação, mês futuro é previsão. Na edição, vale a situação
+            # escolhida — senão "Realizada" em mês futuro não pegava. (O PK já
+            # vem preenchido no objeto novo, por isso _state.adding.)
+            if (purchase_date.year, purchase_date.month) > (timezone.localdate().year, timezone.localdate().month):
+                cleaned["status"] = CardPurchase.Status.PLANNED
         card = cleaned.get("card")
         if (
             cleaned.get("status") == CardPurchase.Status.CONFIRMED
@@ -701,7 +704,7 @@ class PrepaidCardEntryForm(forms.ModelForm):
                 self.add_error("category", "Saldo inicial não usa categoria.")
         elif event_date:
             today = timezone.localdate()
-            if (event_date.year, event_date.month) > (today.year, today.month):
+            if self.instance._state.adding and (event_date.year, event_date.month) > (today.year, today.month):
                 cleaned["status"] = PrepaidCardEntry.Status.PLANNED
             elif not self.instance.pk and not cleaned.get("status"):
                 cleaned["status"] = PrepaidCardEntry.Status.CONFIRMED

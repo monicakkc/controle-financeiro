@@ -823,3 +823,68 @@ class CardTransactionGroupsTests(QACorrecoesBase):
         self.assertEqual(response.context["total_amount"], Decimal("350.00"))
         html = response.content.decode()
         self.assertLess(html.index("Alpha Card"), html.index("Beta Card"))
+
+
+class CardEditRealizarTests(QACorrecoesBase):
+    """Editar compra prevista (mês futuro) para Realizada precisa valer —
+    a regra 'futuro = previsão' só vale na criação, nunca na edição."""
+
+    def setUp(self):
+        super().setUp()
+        self.card = PaymentCard.objects.create(
+            user=self.user, name="Cartão QA", card_type=PaymentCard.CardType.CREDIT,
+            credit_limit=Decimal("5000.00"), closing_day=26, due_day=2, paying_account=self.account,
+        )
+        self.client.force_login(self.user)
+
+    def test_edit_future_planned_purchase_to_confirmed_sticks(self):
+        purchase = CardPurchase.objects.create(
+            user=self.user, card=self.card, category=self.expense_category,
+            description="Futura QA", total_amount=Decimal("300.00"),
+            purchase_date=date(2027, 1, 10), installment_count=3,
+            status=CardPurchase.Status.PLANNED,
+        )
+        first = CardTransaction.objects.create(
+            user=self.user, purchase_plan=purchase, card=self.card, category=self.expense_category,
+            description="Futura QA", amount=Decimal("100.00"), purchase_date=date(2027, 1, 10),
+            installment_number=1, installment_count=3, status=CardTransaction.Status.PLANNED,
+        )
+        response = self.client.post(reverse("card_transaction_edit", args=[first.pk]), {
+            "card": str(self.card.pk), "purchase_date": "2027-01-10", "description": "Futura QA",
+            "category": str(self.expense_category.pk), "total_amount": "300.00",
+            "installment_count": "3", "status": "confirmed",
+        })
+        self.assertEqual(response.status_code, 302)
+        purchase.refresh_from_db()
+        self.assertEqual(purchase.status, CardPurchase.Status.CONFIRMED)
+        statuses = list(
+            purchase.installments.exclude(status=CardTransaction.Status.CANCELLED)
+            .values_list("status", flat=True)
+        )
+        self.assertEqual(statuses, [CardTransaction.Status.CONFIRMED] * 3)
+
+    def test_edit_future_standalone_transaction_to_confirmed_sticks(self):
+        tx = CardTransaction.objects.create(
+            user=self.user, card=self.card, category=self.expense_category,
+            description="Avulsa QA", amount=Decimal("80.00"), purchase_date=date(2027, 1, 15),
+            installment_number=1, installment_count=1, status=CardTransaction.Status.PLANNED,
+        )
+        response = self.client.post(reverse("card_transaction_edit", args=[tx.pk]), {
+            "card": str(self.card.pk), "purchase_date": "2027-01-15", "description": "Avulsa QA",
+            "category": str(self.expense_category.pk), "amount": "80.00", "status": "confirmed",
+        })
+        self.assertEqual(response.status_code, 302)
+        tx.refresh_from_db()
+        self.assertEqual(tx.status, CardTransaction.Status.CONFIRMED)
+
+    def test_create_future_purchase_still_defaults_to_planned(self):
+        form = CardPurchaseForm(
+            {
+                "card": str(self.card.pk), "purchase_date": "2027-02-10",
+                "description": "Nova futura", "category": str(self.expense_category.pk),
+                "total_amount": "120.00", "installment_count": "1", "status": "confirmed",
+            },
+            user=self.user,
+        )
+        self.assertTrue(form.is_valid(), form.errors)
+        self.assertEqual(form.cleaned_data["status"], CardPurchase.Status.PLANNED)
