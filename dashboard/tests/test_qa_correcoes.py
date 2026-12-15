@@ -610,3 +610,36 @@ class BudgetCardLaunchTests(QACorrecoesBase):
         row = next(r for r in snapshot["rows"] if r["budget"].category_id == self.expense_category.pk)
         self.assertEqual(row["realized_card_purchase_id"], self.purchase.pk)
         self.assertIn("Combustível QA", row["realized_card_summary"])
+
+
+class MovementCreateShortcutTests(QACorrecoesBase):
+    """Regressão: abrir 'Nova movimentação' sem o atalho ?categoria= dava 500
+    (UUID vazio/inválido na consulta da categoria)."""
+
+    def setUp(self):
+        super().setUp()
+        self.client.force_login(self.user)
+
+    def test_get_without_params_renders_form(self):
+        response = self.client.get(reverse("movement_create"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Novo registro")
+
+    def test_get_with_empty_categoria_renders_form(self):
+        response = self.client.get(reverse("movement_create"), {"categoria": ""})
+        self.assertEqual(response.status_code, 200)
+
+    def test_get_with_invalid_categoria_renders_form(self):
+        response = self.client.get(reverse("movement_create"), {"categoria": "nao-e-uuid"})
+        self.assertEqual(response.status_code, 200)
+
+    def test_get_with_valid_categoria_prefills_shortcut(self):
+        response = self.client.get(reverse("movement_create"), {
+            "categoria": str(self.expense_category.pk),
+            "valor": "123.45", "mes": "1", "ano": "2027",
+        })
+        self.assertEqual(response.status_code, 200)
+        initial = response.context["form"].initial
+        self.assertEqual(initial["category"], self.expense_category.pk)
+        self.assertEqual(initial["amount"], Decimal("123.45"))
+        self.assertEqual(initial["competence_date"], date(2027, 1, 1))

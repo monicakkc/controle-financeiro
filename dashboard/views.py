@@ -2678,9 +2678,12 @@ def csv_import_bulk_category(request, batch_id):
         batch.save(update_fields=["mapping"])
         messages.success(request, "Aplicações de categoria em lote removidas.")
         return redirect("csv_import_map", batch_id=batch.pk)
-    category = Category.objects.filter(
-        user=request.user, is_active=True, pk=request.POST.get("bulk_category", "")
-    ).first()
+    try:
+        category = Category.objects.filter(
+            user=request.user, is_active=True, pk=request.POST.get("bulk_category", "")
+        ).first()
+    except (ValidationError, ValueError):
+        category = None
     if category is None:
         messages.error(request, "Selecione uma categoria válida para aplicar em lote.")
         return redirect("csv_import_map", batch_id=batch.pk)
@@ -3458,7 +3461,13 @@ def movement_create(request):
     initial = {}
     if request.method == "GET":
         # Atalho do Orçamento ("Lançar realizado"): categoria, valor sugerido e mês.
-        categoria = Category.objects.filter(user=request.user, pk=request.GET.get("categoria", "")).first()
+        categoria_pk = request.GET.get("categoria", "")
+        categoria = None
+        if categoria_pk:
+            try:
+                categoria = Category.objects.filter(user=request.user, pk=categoria_pk).first()
+            except (ValidationError, ValueError):
+                categoria = None
         if categoria is not None:
             initial["category"] = categoria.pk
             initial["movement_type"] = (
