@@ -166,6 +166,18 @@ class FinancialAccountForm(forms.ModelForm):
             "opening_date": forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
         }
 
+    def clean(self):
+        cleaned = super().clean()
+        name = cleaned.get("name")
+        user_id = getattr(self.instance, "user_id", None)
+        if name and user_id:
+            existing = FinancialAccount.objects.filter(user_id=user_id, name__iexact=name)
+            if self.instance.pk:
+                existing = existing.exclude(pk=self.instance.pk)
+            if existing.exists():
+                self.add_error("name", "Já existe uma conta com este nome.")
+        return cleaned
+
 
 class CategoryForm(forms.ModelForm):
     class Meta:
@@ -188,6 +200,13 @@ class CategoryForm(forms.ModelForm):
         parent = cleaned.get("parent")
         if parent and kind and parent.kind != kind:
             self.add_error("parent", "A categoria superior deve ter o mesmo tipo.")
+        name = cleaned.get("name")
+        if name and kind:
+            existing = Category.objects.filter(user=self.user, kind=kind, name__iexact=name)
+            if self.instance.pk:
+                existing = existing.exclude(pk=self.instance.pk)
+            if existing.exists():
+                self.add_error("name", "Já existe uma categoria com este nome neste tipo.")
         return cleaned
 
 
@@ -321,6 +340,18 @@ class MonthlyBudgetForm(forms.ModelForm):
             today = timezone.localdate()
             if (year, month) < (today.year, today.month):
                 raise forms.ValidationError("Não é possível criar ou alterar o orçamento de um mês encerrado.")
+        category = cleaned.get("category")
+        if category and year and month:
+            existing = MonthlyBudget.objects.filter(
+                user=self.user, category=category, year=year, month=month
+            )
+            if self.instance.pk:
+                existing = existing.exclude(pk=self.instance.pk)
+            if existing.exists():
+                self.add_error(
+                    "category",
+                    "Já existe um plano para esta categoria neste mês. Edite o plano existente.",
+                )
         return cleaned
 
 
@@ -425,6 +456,13 @@ class PaymentCardForm(forms.ModelForm):
             for field in ("credit_limit", "closing_day", "due_day", "paying_account"):
                 if cleaned.get(field):
                     self.add_error(field, "Deixe este campo vazio para cartão pré-pago.")
+        name = cleaned.get("name")
+        if name:
+            existing = PaymentCard.objects.filter(user=self.user, name__iexact=name)
+            if self.instance.pk:
+                existing = existing.exclude(pk=self.instance.pk)
+            if existing.exists():
+                self.add_error("name", "Já existe um cartão com este nome.")
         return cleaned
 
 
@@ -867,6 +905,17 @@ class FinancialGoalForm(forms.ModelForm):
         ).order_by("name")
         self.fields["initial_saved"].help_text = "Saldo já guardado antes de começar a registrar aportes no app."
 
+    def clean(self):
+        cleaned = super().clean()
+        name = cleaned.get("name")
+        if name:
+            existing = FinancialGoal.objects.filter(user=self.user, name__iexact=name)
+            if self.instance.pk:
+                existing = existing.exclude(pk=self.instance.pk)
+            if existing.exists():
+                self.add_error("name", "Já existe um objetivo com este nome.")
+        return cleaned
+
 
 class GoalContributionForm(forms.ModelForm):
     class Meta:
@@ -993,6 +1042,13 @@ class DebtForm(forms.ModelForm):
             self.add_error("payoff_quote", "Para estimar a taxa, preencha a cotação e a quantidade de parcelas considerada.")
         if quote and not cleaned.get("monthly_payment"):
             self.add_error("monthly_payment", "Informe o valor da parcela para calcular a taxa implícita da cotação.")
+        name = cleaned.get("name")
+        if name:
+            existing = Debt.objects.filter(user=self.user, name__iexact=name)
+            if self.instance.pk:
+                existing = existing.exclude(pk=self.instance.pk)
+            if existing.exists():
+                self.add_error("name", "Já existe uma dívida com este nome.")
         return cleaned
 
 

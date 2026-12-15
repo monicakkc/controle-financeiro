@@ -353,3 +353,31 @@ class RegistrationAndImportWordingTests(QACorrecoesBase):
         rows = _preview_csv_batch(batch)
         self.assertEqual(rows[0]["movement_type"], "expense")
         self.assertEqual(rows[0]["movement_type_label"], "Despesa")
+
+
+class DuplicateGuardTests(QACorrecoesBase):
+    """Duplicidades de orçamento/nomes viram erro de formulário, não HTTP 500."""
+
+    def test_duplicate_monthly_budget_is_form_error_not_500(self):
+        from dashboard.models import MonthlyBudget
+
+        MonthlyBudget.objects.create(
+            user=self.user, category=self.expense_category, year=2027, month=3, amount=Decimal("100.00"),
+        )
+        self.client.force_login(self.user)
+        response = self.client.post(reverse("budget_create"), {
+            "category": str(self.expense_category.pk), "month": 3, "year": 2027,
+            "amount": "200.00", "note": "",
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Já existe um plano para esta categoria neste mês")
+        self.assertEqual(MonthlyBudget.objects.filter(user=self.user, month=3, year=2027).count(), 1)
+
+    def test_duplicate_account_name_is_form_error_not_500(self):
+        self.client.force_login(self.user)
+        response = self.client.post(reverse("account_create"), {
+            "name": "Conta QA", "account_type": "bank",
+            "opening_balance": "0.00", "opening_date": "2026-06-01",
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Já existe uma conta com este nome")
