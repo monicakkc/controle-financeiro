@@ -823,6 +823,8 @@ class CardTransactionGroupsTests(QACorrecoesBase):
         self.assertEqual(response.context["total_amount"], Decimal("350.00"))
         html = response.content.decode()
         self.assertLess(html.index("Alpha Card"), html.index("Beta Card"))
+        # Trio de cards duplicado: 1 geral (topo) + 1 por cartão.
+        self.assertEqual(html.count("Total em compras"), 1 + len(groups))
 
 
 class CardEditRealizarTests(QACorrecoesBase):
