@@ -330,7 +330,7 @@ def monthly_budget_snapshot(user, year, month, as_of=None):
         status=CardTransaction.Status.PLANNED,
         purchase_date__gte=start,
         purchase_date__lt=end,
-    ).values("category_id", "purchase_plan_id", "id", "card__name", "description", "amount", "purchase_date")
+    ).values("category_id", "purchase_plan_id", "id", "card__name", "card_id", "description", "amount", "purchase_date")
     for item in planned_card_txs:
         entry = planned_card_by_category.setdefault(
             item["category_id"], {"plan_ids": set(), "tx_ids": [], "card_names": set(), "txs": []}
@@ -372,9 +372,10 @@ def monthly_budget_snapshot(user, year, month, as_of=None):
     )
     hist_cards = CardTransaction.objects.filter(
         user=user, category_id__in=row_category_ids,
-    ).values("category_id", "card__name")
+    ).values("category_id", "card__name", "card_id")
     hist_card_dest = _destinations(
-        {"category_id": r["category_id"], "key": r["card__name"]} for r in hist_cards if r["card__name"]
+        {"category_id": r["category_id"], "key": (r["card_id"], r["card__name"])}
+        for r in hist_cards if r["card__name"]
     )
 
     rows = []
@@ -410,11 +411,19 @@ def monthly_budget_snapshot(user, year, month, as_of=None):
             category.pk, {"plan_ids": set(), "tx_ids": [], "card_names": set(), "txs": []}
         )
         planned_card_summary = None
+        planned_card_id = None
+        planned_card_amount = None
+        planned_card_date = None
+        planned_card_description = None
         if len(planned_card["plan_ids"]) == 1 or (
             not planned_card["plan_ids"] and len(planned_card["tx_ids"]) == 1
         ):
             first_tx = planned_card["txs"][0] if planned_card["txs"] else None
             if first_tx:
+                planned_card_id = first_tx["card_id"]
+                planned_card_amount = sum((t["amount"] for t in planned_card["txs"]), ZERO)
+                planned_card_date = first_tx["purchase_date"]
+                planned_card_description = first_tx["description"]
                 planned_card_summary = (
                     f"{first_tx['description']} · R$ {first_tx['amount']} · "
                     f"Cartão {first_tx['card__name']} · {first_tx['purchase_date']}"
@@ -426,21 +435,22 @@ def monthly_budget_snapshot(user, year, month, as_of=None):
                 "type": "card",
                 "label": "Cartão " + ", ".join(sorted(planned_card["card_names"])),
                 "account_id": None,
+                "card_id": planned_card_id,
             }
         elif category.pk in planned_mov_dest:
             (acc_id, acc_name), _ = planned_mov_dest[category.pk].most_common(1)[0]
-            destination = {"type": "account", "label": acc_name, "account_id": acc_id}
+            destination = {"type": "account", "label": acc_name, "account_id": acc_id, "card_id": None}
         elif category.pk in hist_card_dest and (
             category.pk not in hist_mov_dest
             or sum(hist_card_dest[category.pk].values()) >= sum(hist_mov_dest[category.pk].values())
         ):
-            card_name = hist_card_dest[category.pk].most_common(1)[0][0]
-            destination = {"type": "card", "label": f"Cartão {card_name}", "account_id": None}
+            (hist_card_id, card_name), _ = hist_card_dest[category.pk].most_common(1)[0]
+            destination = {"type": "card", "label": f"Cartão {card_name}", "account_id": None, "card_id": hist_card_id}
         elif category.pk in hist_mov_dest:
             (acc_id, acc_name), _ = hist_mov_dest[category.pk].most_common(1)[0]
-            destination = {"type": "account", "label": acc_name, "account_id": acc_id}
+            destination = {"type": "account", "label": acc_name, "account_id": acc_id, "card_id": None}
         else:
-            destination = {"type": "none", "label": "—", "account_id": None}
+            destination = {"type": "none", "label": "—", "account_id": None, "card_id": None}
         rows.append({
             "budget": budget,
             "source": source,
@@ -456,6 +466,10 @@ def monthly_budget_snapshot(user, year, month, as_of=None):
             ),
             "planned_card_count": len(planned_card["plan_ids"]) or len(planned_card["tx_ids"]),
             "planned_card_summary": planned_card_summary,
+            "planned_card_id": planned_card_id,
+            "planned_card_amount": planned_card_amount,
+            "planned_card_date": planned_card_date,
+            "planned_card_description": planned_card_description,
             "launch_destination": destination,
         })
 

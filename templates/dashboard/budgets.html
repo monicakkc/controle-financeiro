@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load formatting %}
+{% load formatting l10n %}
 {% block title %}Orçamento · Organização Financeira{% endblock %}
 {% block body %}
 <div class="app-shell">
@@ -23,7 +23,7 @@
     <section class="panel table-panel budget-table-panel">
       {% if rows %}
       <div class="table-scroll"><table><caption class="sr-only">Orçamento mensal</caption><thead><tr><th scope="col">Categoria</th><th scope="col">Tipo</th><th scope="col">Regra</th><th scope="col" class="numeric">Planejado</th><th scope="col" class="numeric">Realizado</th><th scope="col" class="numeric">Diferença</th><th scope="col">Onde é lançado</th>{% if period_open %}<th scope="col">Ações</th>{% endif %}</tr></thead><tbody>
-      {% for row in rows %}<tr><td class="table-primary">{{ row.budget.category.name }}</td><td>{{ row.budget.category.get_kind_display }}</td><td>{% if row.source == 'recurring' %}<span class="status-pill">Recorrente</span>{% else %}<span class="status-pill">Pontual</span>{% endif %}</td><td class="numeric">R$ {{ row.budget.amount|brl }}</td><td class="numeric">R$ {{ row.actual|brl }}</td><td class="numeric{% if row.difference < 0 %} negative-value{% endif %}">R$ {{ row.difference|brl }}</td><td>{{ row.launch_destination.label }}</td>{% if period_open %}<td>{% if row.source == 'monthly' %}<div class="row-actions">{% if row.planned_card_purchase_id %}<button type="button" class="icon-btn" data-launch="card" data-action="{% url 'budget_launch_card_purchase' row.planned_card_purchase_id %}" data-summary="{{ row.planned_card_summary }}" data-destination="{{ row.launch_destination.label }}" aria-label="Marcar compra realizada no cartão" title="Marcar compra realizada no cartão">✓</button>{% elif row.planned_card_transaction_id %}<button type="button" class="icon-btn" data-launch="card" data-action="{% url 'budget_launch_card_transaction' row.planned_card_transaction_id %}" data-summary="{{ row.planned_card_summary }}" data-destination="{{ row.launch_destination.label }}" aria-label="Marcar compra realizada no cartão" title="Marcar compra realizada no cartão">✓</button>{% elif row.planned_card_count > 1 %}<a href="{% url 'card_transaction_list' %}?mes={{ period_month }}&ano={{ period_year }}" class="icon-btn" aria-label="Ver compras previstas no cartão" title="Ver compras previstas no cartão">▣</a>{% else %}<button type="button" class="icon-btn" data-launch="account" data-action="{% url 'budget_launch_account_movement' %}" data-category="{{ row.budget.category.pk }}" data-description="{{ row.budget.category.name }}" data-amount="{{ row.budget.amount }}" data-month="{{ period_month }}" data-year="{{ period_year }}" data-account-id="{{ row.launch_destination.account_id|default:'' }}" data-destination="{{ row.launch_destination.label }}" aria-label="Lançar realizado" title="Lançar realizado">＋</button>{% endif %}<a href="{% url 'budget_edit' row.budget.pk %}" class="icon-btn" aria-label="Editar" title="Editar">✎</a><form method="post" action="{% url 'budget_delete' row.budget.pk %}?mes={{ period_month }}&ano={{ period_year }}">{% csrf_token %}<button type="submit" class="icon-btn" aria-label="Excluir" title="Excluir">🗑</button></form></div>{% else %}<div class="row-actions">{% if row.planned_card_purchase_id %}<button type="button" class="icon-btn" data-launch="card" data-action="{% url 'budget_launch_card_purchase' row.planned_card_purchase_id %}" data-summary="{{ row.planned_card_summary }}" data-destination="{{ row.launch_destination.label }}" aria-label="Marcar compra realizada no cartão" title="Marcar compra realizada no cartão">✓</button>{% elif row.planned_card_transaction_id %}<button type="button" class="icon-btn" data-launch="card" data-action="{% url 'budget_launch_card_transaction' row.planned_card_transaction_id %}" data-summary="{{ row.planned_card_summary }}" data-destination="{{ row.launch_destination.label }}" aria-label="Marcar compra realizada no cartão" title="Marcar compra realizada no cartão">✓</button>{% elif row.planned_card_count > 1 %}<a href="{% url 'card_transaction_list' %}?mes={{ period_month }}&ano={{ period_year }}" class="icon-btn" aria-label="Ver compras previstas no cartão" title="Ver compras previstas no cartão">▣</a>{% else %}<button type="button" class="icon-btn" data-launch="account" data-action="{% url 'budget_launch_account_movement' %}" data-category="{{ row.budget.category.pk }}" data-description="{{ row.budget.category.name }}" data-amount="{{ row.budget.amount }}" data-month="{{ period_month }}" data-year="{{ period_year }}" data-account-id="{{ row.launch_destination.account_id|default:'' }}" data-destination="{{ row.launch_destination.label }}" aria-label="Lançar realizado" title="Lançar realizado">＋</button>{% endif %}<a class="icon-btn row-action-link" href="{% url 'budget_recurrence_list' %}" aria-label="Gerenciar" title="Gerenciar">⚙</a></div>{% endif %}</td>{% endif %}</tr>{% endfor %}
+      {% for row in rows %}<tr><td class="table-primary">{{ row.budget.category.name }}</td><td>{{ row.budget.category.get_kind_display }}</td><td>{% if row.source == 'recurring' %}<span class="status-pill">Recorrente</span>{% else %}<span class="status-pill">Pontual</span>{% endif %}</td><td class="numeric">R$ {{ row.budget.amount|brl }}</td><td class="numeric">R$ {{ row.actual|brl }}</td><td class="numeric{% if row.difference < 0 %} negative-value{% endif %}">R$ {{ row.difference|brl }}</td><td>{{ row.launch_destination.label }}</td>{% if period_open %}<td>{% if row.source == 'monthly' %}<div class="row-actions">{% if row.planned_card_count > 1 %}<a href="{% url 'card_transaction_list' %}?mes={{ period_month }}&ano={{ period_year }}" class="icon-btn" aria-label="Ver compras previstas no cartão" title="Ver compras previstas no cartão">▣</a>{% else %}<button type="button" class="icon-btn" data-launch="unified" data-action="{% url 'budget_launch_realized' %}" data-category="{{ row.budget.category.pk }}" data-month="{{ period_month }}" data-year="{{ period_year }}" data-description="{% if row.planned_card_description %}{{ row.planned_card_description }}{% else %}{{ row.budget.category.name }}{% endif %}" data-amount="{% if row.planned_card_purchase_id or row.planned_card_transaction_id %}{{ row.planned_card_amount|unlocalize }}{% else %}{{ row.budget.amount|unlocalize }}{% endif %}" data-date="{% if row.planned_card_date %}{{ row.planned_card_date|date:'Y-m-d' }}{% endif %}" data-destination-type="{% if row.planned_card_purchase_id or row.planned_card_transaction_id or row.launch_destination.type == 'card' %}card{% else %}account{% endif %}" data-destination-id="{% if row.planned_card_purchase_id or row.planned_card_transaction_id %}{{ row.planned_card_id }}{% elif row.launch_destination.type == 'account' %}{{ row.launch_destination.account_id }}{% elif row.launch_destination.type == 'card' %}{{ row.launch_destination.card_id }}{% endif %}" data-purchase-id="{{ row.planned_card_purchase_id|default:'' }}" data-transaction-id="{{ row.planned_card_transaction_id|default:'' }}" data-summary="{{ row.planned_card_summary|default:'' }}" aria-label="Lançar realizado" title="Lançar realizado">{% if row.planned_card_purchase_id or row.planned_card_transaction_id %}✓{% else %}＋{% endif %}</button>{% endif %}<a href="{% url 'budget_edit' row.budget.pk %}" class="icon-btn" aria-label="Editar" title="Editar">✎</a><form method="post" action="{% url 'budget_delete' row.budget.pk %}?mes={{ period_month }}&ano={{ period_year }}">{% csrf_token %}<button type="submit" class="icon-btn" aria-label="Excluir" title="Excluir">🗑</button></form></div>{% else %}<div class="row-actions">{% if row.planned_card_count > 1 %}<a href="{% url 'card_transaction_list' %}?mes={{ period_month }}&ano={{ period_year }}" class="icon-btn" aria-label="Ver compras previstas no cartão" title="Ver compras previstas no cartão">▣</a>{% else %}<button type="button" class="icon-btn" data-launch="unified" data-action="{% url 'budget_launch_realized' %}" data-category="{{ row.budget.category.pk }}" data-month="{{ period_month }}" data-year="{{ period_year }}" data-description="{% if row.planned_card_description %}{{ row.planned_card_description }}{% else %}{{ row.budget.category.name }}{% endif %}" data-amount="{% if row.planned_card_purchase_id or row.planned_card_transaction_id %}{{ row.planned_card_amount|unlocalize }}{% else %}{{ row.budget.amount|unlocalize }}{% endif %}" data-date="{% if row.planned_card_date %}{{ row.planned_card_date|date:'Y-m-d' }}{% endif %}" data-destination-type="{% if row.planned_card_purchase_id or row.planned_card_transaction_id or row.launch_destination.type == 'card' %}card{% else %}account{% endif %}" data-destination-id="{% if row.planned_card_purchase_id or row.planned_card_transaction_id %}{{ row.planned_card_id }}{% elif row.launch_destination.type == 'account' %}{{ row.launch_destination.account_id }}{% elif row.launch_destination.type == 'card' %}{{ row.launch_destination.card_id }}{% endif %}" data-purchase-id="{{ row.planned_card_purchase_id|default:'' }}" data-transaction-id="{{ row.planned_card_transaction_id|default:'' }}" data-summary="{{ row.planned_card_summary|default:'' }}" aria-label="Lançar realizado" title="Lançar realizado">{% if row.planned_card_purchase_id or row.planned_card_transaction_id %}✓{% else %}＋{% endif %}</button>{% endif %}<a class="icon-btn row-action-link" href="{% url 'budget_recurrence_list' %}" aria-label="Gerenciar" title="Gerenciar">⚙</a></div>{% endif %}</td>{% endif %}</tr>{% endfor %}
       </tbody></table></div>
       {% else %}<div class="empty-state"><span class="empty-state-icon">▤</span><strong>Nenhum plano para {{ period_label }}</strong><p>Cadastre um valor planejado por categoria. O realizado considera lançamentos confirmados ou conciliados e compras de cartão marcadas como realizadas.</p><a class="primary-link" href="{% url 'budget_create' %}?mes={{ period_month }}&ano={{ period_year }}">Criar primeiro plano</a></div>{% endif %}
     </section>
@@ -38,12 +38,16 @@
         <input type="hidden" name="category" id="launch-category">
         <input type="hidden" name="budget_month" id="launch-month">
         <input type="hidden" name="budget_year" id="launch-year">
+        <input type="hidden" name="purchase_id" id="launch-purchase-id">
+        <input type="hidden" name="transaction_id" id="launch-transaction-id">
         <div class="form-grid">
-          <div class="form-field" data-field="description"><label for="launch-description">Descrição</label><input id="launch-description" name="description" maxlength="240"></div>
-          <div class="form-field" data-field="amount"><label for="launch-amount">Valor</label><input id="launch-amount" name="amount" type="number" step="0.01" min="0.01" required></div>
-          <div class="form-field" data-field="date"><label for="launch-date">Data</label><input id="launch-date" name="competence_date" type="date" required></div>
-          <div class="form-field" data-field="account"><label for="launch-account">Conta</label><select id="launch-account" name="account">{% for acc in user_accounts %}<option value="{{ acc.pk }}">{{ acc.name }}</option>{% endfor %}</select></div>
-          <div class="form-field" data-field="account-fixed"><label>Conta</label><p id="launch-account-fixed" class="welcome-copy"></p></div>
+          <div class="form-field"><label for="launch-description">Descrição</label><input id="launch-description" name="description" maxlength="240"></div>
+          <div class="form-field"><label for="launch-amount">Valor</label><input id="launch-amount" name="amount" type="number" step="0.01" min="0.01" required></div>
+          <div class="form-field"><label for="launch-date">Data</label><input id="launch-date" name="competence_date" type="date" required></div>
+          <div class="form-field"><label for="launch-destination-select">Onde vai aparecer como realizado</label><select id="launch-destination-select" name="destination" required>
+            <optgroup label="Contas">{% for acc in user_accounts %}<option value="account:{{ acc.pk }}" data-label="{{ acc.name }}">{{ acc.name }}</option>{% endfor %}</optgroup>
+            <optgroup label="Cartões de crédito">{% for card in user_credit_cards %}<option value="card:{{ card.pk }}" data-label="Cartão {{ card.name }}">{{ card.name }}</option>{% endfor %}</optgroup>
+          </select></div>
         </div>
         <div class="form-actions"><button type="button" class="secondary-link" id="launch-cancel">Cancelar</button><button type="submit" class="primary-button">Confirmar e lançar realizado</button></div>
       </form>
@@ -54,30 +58,28 @@
         const form = document.getElementById("launch-form");
         const summary = document.getElementById("launch-summary");
         const destination = document.getElementById("launch-destination");
-        const fields = {};
-        document.querySelectorAll("#launch-form [data-field]").forEach((el) => { fields[el.dataset.field] = el; });
-        const setVisible = (name, visible) => {
-          const el = fields[name];
-          if (!el) return;
-          el.style.display = visible ? "" : "none";
-          const input = el.querySelector("input, select");
-          if (input) input.required = visible;
+        const destSelect = document.getElementById("launch-destination-select");
+        const updateDestinationLine = () => {
+          const opt = destSelect.selectedOptions[0];
+          destination.textContent = opt ? (opt.dataset.label || opt.textContent.trim()) : "—";
         };
+        destSelect.addEventListener("change", updateDestinationLine);
         document.querySelectorAll("[data-launch]").forEach((button) => {
           button.addEventListener("click", () => {
             const d = button.dataset;
             form.action = d.action;
             summary.textContent = d.summary || "";
-            destination.textContent = d.destination || "—";
-            const isCard = d.launch === "card";
-            ["description", "amount", "date", "account"].forEach((name) => setVisible(name, !isCard));
-            setVisible("account-fixed", false);
-            if (!isCard) {
-              document.getElementById("launch-category").value = d.category || "";
-              document.getElementById("launch-month").value = d.month || "";
-              document.getElementById("launch-year").value = d.year || "";
-              document.getElementById("launch-description").value = d.description || "";
-              document.getElementById("launch-amount").value = d.amount || "";
+            summary.style.display = d.summary ? "" : "none";
+            document.getElementById("launch-category").value = d.category || "";
+            document.getElementById("launch-month").value = d.month || "";
+            document.getElementById("launch-year").value = d.year || "";
+            document.getElementById("launch-purchase-id").value = d.purchaseId || "";
+            document.getElementById("launch-transaction-id").value = d.transactionId || "";
+            document.getElementById("launch-description").value = d.description || "";
+            document.getElementById("launch-amount").value = (d.amount || "").replace(",", ".");
+            if (d.date) {
+              document.getElementById("launch-date").value = d.date;
+            } else {
               const month = parseInt(d.month, 10);
               const year = parseInt(d.year, 10);
               const today = new Date();
@@ -91,16 +93,12 @@
               }
               document.getElementById("launch-date").value =
                 def.getFullYear() + "-" + String(def.getMonth() + 1).padStart(2, "0") + "-" + String(def.getDate()).padStart(2, "0");
-              const select = document.getElementById("launch-account");
-              if (d.accountId) {
-                select.value = d.accountId;
-                setVisible("account", false);
-                document.getElementById("launch-account-fixed").textContent = d.destination || "";
-                setVisible("account-fixed", true);
-              } else {
-                setVisible("account", true);
-              }
             }
+            const wanted = (d.destinationType || "account") + ":" + (d.destinationId || "");
+            if ([...destSelect.options].some((o) => o.value === wanted)) {
+              destSelect.value = wanted;
+            }
+            updateDestinationLine();
             dialog.showModal();
           });
         });

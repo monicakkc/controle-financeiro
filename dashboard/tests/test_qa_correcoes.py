@@ -495,3 +495,62 @@ class BudgetCardLaunchTests(QACorrecoesBase):
         tx.refresh_from_db()
         self.assertEqual(tx.status, CardTransaction.Status.CONFIRMED)
         self.assertEqual(tx.audit_entries.count(), 1)
+
+    def test_unified_account_destination_creates_bank_movement(self):
+        response = self.client.post(reverse("budget_launch_realized"), {
+            "category": str(self.expense_category.pk), "budget_month": "1", "budget_year": "2027",
+            "amount": "80.00", "competence_date": "2027-01-15", "description": "Gasto na conta",
+            "destination": f"account:{self.account.pk}",
+            "purchase_id": str(self.purchase.pk), "transaction_id": "",
+        })
+        self.assertEqual(response.status_code, 302)
+        movement = FinancialMovement.objects.get(user=self.user, description="Gasto na conta")
+        self.assertEqual(movement.status, FinancialMovement.Status.CONFIRMED)
+        self.assertEqual(movement.account_id, self.account.pk)
+        # A compra prevista no cartao continua prevista (destino trocado para a conta).
+        self.purchase.refresh_from_db()
+        self.assertEqual(self.purchase.status, CardPurchase.Status.PLANNED)
+
+    def test_unified_card_destination_flips_purchase_applying_edits(self):
+        response = self.client.post(reverse("budget_launch_realized"), {
+            "category": str(self.expense_category.pk), "budget_month": "1", "budget_year": "2027",
+            "amount": "120.00", "competence_date": "2027-01-12", "description": "Combustível QA editado",
+            "destination": f"card:{self.card.pk}",
+            "purchase_id": str(self.purchase.pk), "transaction_id": "",
+        })
+        self.assertEqual(response.status_code, 302)
+        self.purchase.refresh_from_db()
+        self.tx.refresh_from_db()
+        self.assertEqual(self.purchase.status, CardPurchase.Status.CONFIRMED)
+        self.assertEqual(self.purchase.total_amount, Decimal("120.00"))
+        self.assertEqual(self.purchase.description, "Combustível QA editado")
+        self.assertEqual(self.tx.amount, Decimal("120.00"))
+        self.assertEqual(self.tx.purchase_date, date(2027, 1, 12))
+        self.assertEqual(
+            FinancialMovement.objects.filter(user=self.user, description="Combustível QA editado").count(), 0,
+        )
+
+    def test_unified_card_without_planned_creates_realized_purchase(self):
+        new_category = Category.objects.create(
+            user=self.user, name="Farmácia QA", kind=Category.Kind.EXPENSE
+        )
+        today = timezone.localdate()
+        response = self.client.post(reverse("budget_launch_realized"), {
+            "category": str(new_category.pk),
+            "budget_month": str(today.month), "budget_year": str(today.year),
+            "amount": "150.00", "competence_date": today.isoformat(), "description": "Farmácia QA",
+            "destination": f"card:{self.card.pk}", "purchase_id": "", "transaction_id": "",
+        })
+        self.assertEqual(response.status_code, 302)
+        purchase = CardPurchase.objects.get(user=self.user, category=new_category)
+        self.assertEqual(purchase.status, CardPurchase.Status.CONFIRMED)
+        self.assertEqual(purchase.installments.get().status, CardTransaction.Status.CONFIRMED)
+
+    def test_unified_rejects_date_outside_budget_month(self):
+        response = self.client.post(reverse("budget_launch_realized"), {
+            "category": str(self.expense_category.pk), "budget_month": "1", "budget_year": "2027",
+            "amount": "10.00", "competence_date": "2027-02-15", "description": "Fora do mês",
+            "destination": f"account:{self.account.pk}", "purchase_id": "", "transaction_id": "",
+        })
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(FinancialMovement.objects.filter(user=self.user, description="Fora do mês").exists())
