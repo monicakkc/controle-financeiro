@@ -982,6 +982,53 @@ small.negative-value,
   min-height: 44px;
 }
 
+/* Modal de confirmação do "Lançar realizado" no Orçamento */
+.launch-dialog {
+  width: calc(100vw - 32px);
+  max-width: 540px;
+  padding: 22px;
+  border: 1px solid #e5ad38;
+  border-radius: 16px;
+  background: var(--paper);
+  box-shadow: 0 24px 70px rgba(23, 17, 14, 0.35);
+}
+
+.launch-dialog::backdrop {
+  background: rgba(23, 17, 14, 0.55);
+}
+
+.launch-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.launch-dialog-head h2 {
+  margin: 0;
+}
+
+.launch-dialog-head button {
+  border: 0;
+  background: none;
+  color: var(--wine);
+  cursor: pointer;
+  font-size: 16px;
+}
+
+.launch-destination-line {
+  margin: 10px 0 16px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #fbf0d2;
+  color: #471525;
+  font-size: 12px;
+}
+
+.launch-dialog .form-actions {
+  margin-top: 18px;
+}
+
 .nav-chevron {
   font-size: 12px;
 }

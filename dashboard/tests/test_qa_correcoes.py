@@ -439,3 +439,59 @@ class BudgetCardLaunchTests(QACorrecoesBase):
             username="qa-outro2", password="qa-other-password"))
         response = other.post(reverse("budget_launch_card_purchase", args=[self.purchase.pk]))
         self.assertEqual(response.status_code, 404)
+
+    def test_snapshot_destination_is_account_from_planned_movement(self):
+        other_category = Category.objects.create(
+            user=self.user, name="Luz QA", kind=Category.Kind.EXPENSE
+        )
+        MonthlyBudget.objects.create(
+            user=self.user, category=other_category, year=2027, month=1, amount=Decimal("150.00"),
+        )
+        FinancialMovement.objects.create(
+            user=self.user, description="Conta de luz", amount=Decimal("150.00"),
+            movement_type=FinancialMovement.MovementType.EXPENSE,
+            status=FinancialMovement.Status.PLANNED,
+            competence_date=date(2027, 1, 10), due_date=date(2027, 1, 10),
+            account=self.account, category=other_category,
+        )
+        snapshot = monthly_budget_snapshot(self.user, 2027, 1, as_of=date(2026, 12, 15))
+        row = next(r for r in snapshot["rows"] if r["budget"].category_id == other_category.pk)
+        self.assertEqual(row["launch_destination"]["type"], "account")
+        self.assertEqual(row["launch_destination"]["account_id"], self.account.pk)
+
+    def test_account_launch_from_budget_creates_confirmed_movement(self):
+        other_category = Category.objects.create(
+            user=self.user, name="Luz QA 2", kind=Category.Kind.EXPENSE
+        )
+        response = self.client.post(reverse("budget_launch_account_movement"), {
+            "category": str(other_category.pk), "account": str(self.account.pk),
+            "amount": "123.45", "competence_date": "2027-01-15",
+            "budget_month": "1", "budget_year": "2027", "description": "Conta de luz",
+        })
+        self.assertEqual(response.status_code, 302)
+        movement = FinancialMovement.objects.get(user=self.user, description="Conta de luz")
+        self.assertEqual(movement.status, FinancialMovement.Status.CONFIRMED)
+        self.assertEqual(movement.settlement_date, date(2027, 1, 15))
+        self.assertEqual(movement.audit_entries.count(), 1)
+
+        # Data fora do mês do orçamento é recusada sem criar lançamento.
+        response = self.client.post(reverse("budget_launch_account_movement"), {
+            "category": str(other_category.pk), "account": str(self.account.pk),
+            "amount": "10.00", "competence_date": "2027-02-15",
+            "budget_month": "1", "budget_year": "2027", "description": "Data errada",
+        })
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(FinancialMovement.objects.filter(user=self.user, description="Data errada").exists())
+
+    def test_single_card_transaction_launch(self):
+        tx = CardTransaction.objects.create(
+            user=self.user, card=self.card, category=self.expense_category,
+            description="Compra avulsa QA", amount=Decimal("50.00"),
+            purchase_date=date(2027, 1, 12), installment_number=1, installment_count=1,
+            status=CardTransaction.Status.PLANNED,
+        )
+        response = self.client.post(reverse("budget_launch_card_transaction", args=[tx.pk]))
+        self.assertEqual(response.status_code, 302)
+        tx.refresh_from_db()
+        self.assertEqual(tx.status, CardTransaction.Status.CONFIRMED)
+        self.assertEqual(tx.audit_entries.count(), 1)

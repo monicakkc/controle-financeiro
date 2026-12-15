@@ -1384,11 +1384,11 @@ def _selected_period(request, today=None):
 def budget_list(request):
     today = timezone.localdate()
     year, month = _selected_period(request, today)
-    return render(
-        request,
-        "dashboard/budgets.html",
-        monthly_budget_snapshot(request.user, year, month, today),
-    )
+    context = monthly_budget_snapshot(request.user, year, month, today)
+    context["user_accounts"] = FinancialAccount.objects.filter(
+        user=request.user, is_active=True
+    ).exclude(account_type=FinancialAccount.AccountType.PREPAID).order_by("name")
+    return render(request, "dashboard/budgets.html", context)
 
 
 @login_required
@@ -1537,6 +1537,84 @@ def budget_launch_card_purchase(request, purchase_id):
             after=card_purchase_snapshot(purchase),
         )
     messages.success(request, f"Compra “{purchase.description}” marcada como realizada no cartão.")
+    return redirect(f"{reverse('budget_list')}?{query}")
+
+
+@login_required
+@require_POST
+def budget_launch_account_movement(request):
+    """Confirmação do botão 'Lançar realizado' do orçamento para despesa de
+    conta: grava a movimentação já realizada, sem abrir o formulário completo."""
+    category = get_object_or_404(Category, user=request.user, pk=request.POST.get("category", ""))
+    account = get_object_or_404(FinancialAccount, user=request.user, pk=request.POST.get("account", ""))
+    try:
+        month = int(request.POST.get("budget_month", ""))
+        year = int(request.POST.get("budget_year", ""))
+        amount = Decimal(request.POST.get("amount", ""))
+        competence = date.fromisoformat(request.POST.get("competence_date", ""))
+    except Exception:
+        messages.error(request, "Confira os dados e tente de novo.")
+        return redirect("budget_list")
+    query = urlencode({"mes": month, "ano": year})
+    if amount <= 0 or (competence.year, competence.month) != (year, month):
+        messages.error(request, "Valor e data precisam estar dentro do mês do orçamento.")
+        return redirect(f"{reverse('budget_list')}?{query}")
+    description = " ".join(request.POST.get("description", "").split())[:240] or category.name
+    movement_type = (
+        FinancialMovement.MovementType.INCOME if category.kind == Category.Kind.INCOME
+        else FinancialMovement.MovementType.EXPENSE
+    )
+    with transaction.atomic():
+        movement = FinancialMovement.objects.create(
+            user=request.user,
+            description=description,
+            amount=amount,
+            movement_type=movement_type,
+            status=FinancialMovement.Status.CONFIRMED,
+            competence_date=competence,
+            settlement_date=competence,
+            account=account,
+            category=category,
+        )
+        FinancialMovementAudit.objects.create(
+            user=request.user,
+            movement=movement,
+            action=FinancialMovementAudit.Action.CREATED,
+            after=movement_snapshot(movement),
+        )
+    messages.success(
+        request,
+        f"Lançamento realizado registrado na conta {account.name}: {description}.",
+    )
+    return redirect(f"{reverse('budget_list')}?{query}")
+
+
+@login_required
+@require_POST
+def budget_launch_card_transaction(request, transaction_id):
+    """Compra avulsa prevista (sem parcelamento) marcada como realizada pelo
+    botão do orçamento, com auditoria e mesma trava de fatura fechada."""
+    tx = get_object_or_404(
+        CardTransaction, user=request.user, pk=transaction_id,
+        status=CardTransaction.Status.PLANNED, purchase_plan__isnull=True,
+    )
+    query = urlencode({"mes": tx.purchase_date.month, "ano": tx.purchase_date.year})
+    locked = CardInvoice.objects.filter(
+        user=request.user, card_id=tx.card_id, is_cancelled=False,
+        period_start__lte=tx.purchase_date, closing_date__gte=tx.purchase_date,
+    ).exists()
+    if locked:
+        messages.error(request, "Esta compra pertence a uma fatura fechada e não pode ser realizada por aqui.")
+        return redirect(f"{reverse('budget_list')}?{query}")
+    with transaction.atomic():
+        before = card_transaction_snapshot(tx)
+        tx.status = CardTransaction.Status.CONFIRMED
+        tx.save(update_fields=["status", "updated_at"])
+        CardTransactionAudit.objects.create(
+            user=request.user, transaction=tx, action=CardTransactionAudit.Action.UPDATED,
+            before=before, after=card_transaction_snapshot(tx),
+        )
+    messages.success(request, f"Compra “{tx.description}” marcada como realizada no cartão.")
     return redirect(f"{reverse('budget_list')}?{query}")
 
 
