@@ -1,0 +1,3 @@
+# Driver MySQL usado somente na VM doméstica (Docker). A demo no Vercel
+# (Postgres) não instala este arquivo — ver docs/DEMO_VERCEL.md.
+mysqlclient>=2.2,<3

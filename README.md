@@ -136,6 +136,13 @@ Seus dados são seus: você pode levar tudo embora quando quiser, sem pedir para
 
 O banco de dados é copiado e **criptografado** automaticamente **todos os dias**, e as cópias antigas são removidas depois de um tempo para não ocupar espaço sem limite. O sistema também permite **testar a restauração** de uma cópia sem tocar nos dados reais, para garantir que o backup realmente funciona quando for preciso.
 
+## Demo pública (Vercel)
+
+Uma demonstração com dados 100% fictícios pode ser publicada no Vercel
+(Postgres/Neon), sem afetar a instalação doméstica em MySQL: login com o
+usuário `demo` / senha `Demo#2026Ficticia` (sem cadastro aberto). O passo a
+passo completo está em [`docs/DEMO_VERCEL.md`](docs/DEMO_VERCEL.md).
+
 ## Como começar
 
 1. Acesse o endereço do sistema na sua rede e faça login.

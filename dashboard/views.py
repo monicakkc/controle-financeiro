@@ -9,6 +9,7 @@ import re
 import unicodedata
 import zipfile
 from django.contrib.auth.decorators import login_required
+from django.conf import settings
 from django.contrib.auth import login as auth_login
 from django.contrib import messages
 from django.db import transaction
@@ -959,6 +960,13 @@ def dashboard(request):
 
 
 def user_register(request):
+    if not getattr(settings, "ALLOW_REGISTRATION", True):
+        messages.error(
+            request,
+            "O cadastro de novas contas está desativado nesta demonstração. "
+            "Entre com o usuário de demonstração indicado na tela de login.",
+        )
+        return redirect("login")
     if request.user.is_authenticated:
         return redirect("dashboard")
     form = RegistrationForm(request.POST or None)

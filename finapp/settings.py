@@ -76,18 +76,57 @@ TEMPLATES = [
 
 WSGI_APPLICATION = "finapp.wsgi.application"
 
-DATABASES = {
-    "default": {
-        "ENGINE": "django.db.backends.mysql",
-        "NAME": os.environ.get("MYSQL_DATABASE", "financas"),
-        "USER": os.environ.get("MYSQL_USER", "financas_app"),
-        "PASSWORD": os.environ.get("MYSQL_PASSWORD", ""),
-        "HOST": os.environ.get("MYSQL_HOST", "db"),
-        "PORT": os.environ.get("MYSQL_PORT", "3306"),
-        "OPTIONS": {"charset": "utf8mb4"},
-        "CONN_MAX_AGE": 60,
+def _database_from_url(url):
+    """Monta DATABASES a partir de DATABASE_URL (postgres://, postgresql://, sqlite://).
+
+    Sem DATABASE_URL, o comportamento atual (MySQL da VM) é mantido intacto.
+    """
+    from urllib.parse import parse_qs, unquote, urlparse
+
+    parsed = urlparse(url)
+    scheme = parsed.scheme.lower()
+    name = unquote(parsed.path.lstrip("/"))
+    if scheme in {"postgres", "postgresql"}:
+        sslmode = parse_qs(parsed.query).get("sslmode", [None])[0] or "require"
+        return {
+            "ENGINE": "django.db.backends.postgresql",
+            "NAME": name,
+            "USER": unquote(parsed.username or ""),
+            "PASSWORD": unquote(parsed.password or ""),
+            "HOST": parsed.hostname or "",
+            "PORT": str(parsed.port or 5432),
+            "OPTIONS": {"sslmode": sslmode},
+            "CONN_MAX_AGE": 0,
+        }
+    if scheme == "sqlite":
+        return {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": name or ":memory:",
+        }
+    raise RuntimeError(f"DATABASE_URL não suportado: {parsed.scheme!r} (use postgres:// ou sqlite://).")
+
+
+if os.environ.get("DATABASE_URL"):
+    DATABASES = {"default": _database_from_url(os.environ["DATABASE_URL"])}
+else:
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.mysql",
+            "NAME": os.environ.get("MYSQL_DATABASE", "financas"),
+            "USER": os.environ.get("MYSQL_USER", "financas_app"),
+            "PASSWORD": os.environ.get("MYSQL_PASSWORD", ""),
+            "HOST": os.environ.get("MYSQL_HOST", "db"),
+            "PORT": os.environ.get("MYSQL_PORT", "3306"),
+            "OPTIONS": {"charset": "utf8mb4"},
+            "CONN_MAX_AGE": 60,
+        }
     }
-}
+
+# Cadastro público de usuários (na demo pública do Vercel, desligar e usar o
+# usuário de demonstração; na VM doméstica continua ligado por padrão).
+ALLOW_REGISTRATION = env_bool("ALLOW_REGISTRATION", True)
+# Modo demonstração: exibe no login o aviso e as credenciais fictícias.
+DEMO_MODE = env_bool("DEMO_MODE", False)
 
 # O limitador de login precisa de um contador compartilhado entre os workers.
 # Em produção usa a tabela de cache no MySQL, criada por "manage.py
