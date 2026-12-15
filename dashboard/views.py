@@ -2998,6 +2998,28 @@ def card_transaction_list(request):
     paginator = Paginator(transactions, 50)
     page_number = request.GET.get("page")
     page_obj = paginator.get_page(page_number)
+    per_card_totals = {
+        row["card_id"]: row
+        for row in totals_qs.order_by().values("card_id").annotate(
+            total=Sum("amount"),
+            confirmed=Sum("amount", filter=Q(status=CardTransaction.Status.CONFIRMED)),
+            planned=Sum("amount", filter=Q(status=CardTransaction.Status.PLANNED)),
+            count=Count("id"),
+        )
+    }
+    groups_by_card = {}
+    for item in page_obj.object_list:
+        group = groups_by_card.setdefault(item.card_id, {"card": item.card, "transactions": []})
+        group["transactions"].append(item)
+    card_groups = []
+    for card_id in sorted(groups_by_card, key=lambda cid: groups_by_card[cid]["card"].name.casefold()):
+        group = groups_by_card[card_id]
+        card_totals = per_card_totals.get(card_id, {})
+        group["total_amount"] = card_totals.get("total") or Decimal("0.00")
+        group["confirmed_amount"] = card_totals.get("confirmed") or Decimal("0.00")
+        group["planned_amount"] = card_totals.get("planned") or Decimal("0.00")
+        group["total_count"] = card_totals.get("count") or 0
+        card_groups.append(group)
     month_labels = [
         "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
         "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro",
@@ -3014,6 +3036,7 @@ def card_transaction_list(request):
         "confirmed_amount": totals["confirmed"] or Decimal("0.00"),
         "planned_amount": totals["planned"] or Decimal("0.00"),
         "total_count": totals["count"] or 0,
+        "card_groups": card_groups,
     })
 
 

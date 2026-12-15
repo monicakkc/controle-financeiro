@@ -778,3 +778,48 @@ class CardTransactionTotalsTests(QACorrecoesBase):
         self.assertEqual(response.context["planned_amount"], Decimal("50.00"))
         self.assertEqual(response.context["total_count"], 2)
         self.assertContains(response, "Total em compras")
+
+
+class CardTransactionGroupsTests(QACorrecoesBase):
+    """Compras do cartão separadas por cartão: grupos e totais por cartão."""
+
+    def setUp(self):
+        super().setUp()
+        self.card_a = PaymentCard.objects.create(
+            user=self.user, name="Alpha Card", card_type=PaymentCard.CardType.CREDIT,
+            credit_limit=Decimal("2000.00"), closing_day=26, due_day=2, paying_account=self.account,
+        )
+        self.card_b = PaymentCard.objects.create(
+            user=self.user, name="Beta Card", card_type=PaymentCard.CardType.CREDIT,
+            credit_limit=Decimal("2000.00"), closing_day=26, due_day=2, paying_account=self.account,
+        )
+
+        def tx(card, description, amount, when, status):
+            return CardTransaction.objects.create(
+                user=self.user, card=card, category=self.expense_category,
+                description=description, amount=Decimal(amount), purchase_date=when,
+                installment_number=1, installment_count=1, status=status,
+            )
+
+        tx(self.card_a, "Alpha confirmada", "100.00", date(2026, 6, 8), CardTransaction.Status.CONFIRMED)
+        tx(self.card_a, "Alpha prevista", "50.00", date(2026, 6, 9), CardTransaction.Status.PLANNED)
+        tx(self.card_b, "Beta confirmada", "200.00", date(2026, 6, 8), CardTransaction.Status.CONFIRMED)
+        tx(self.card_b, "Beta cancelada", "999.00", date(2026, 6, 10), CardTransaction.Status.CANCELLED)
+        self.client.force_login(self.user)
+
+    def test_groups_separated_by_card_with_per_card_totals(self):
+        response = self.client.get(reverse("card_transaction_list"), {"mes": 6, "ano": 2026})
+        self.assertEqual(response.status_code, 200)
+        groups = response.context["card_groups"]
+        self.assertEqual([g["card"].name for g in groups], ["Alpha Card", "Beta Card"])
+        alpha, beta = groups
+        self.assertEqual(alpha["total_amount"], Decimal("150.00"))
+        self.assertEqual(alpha["confirmed_amount"], Decimal("100.00"))
+        self.assertEqual(alpha["planned_amount"], Decimal("50.00"))
+        self.assertEqual(alpha["total_count"], 2)
+        self.assertEqual(beta["total_amount"], Decimal("200.00"))
+        self.assertEqual(beta["total_count"], 1)
+        # O total geral continua o mesmo (sem canceladas).
+        self.assertEqual(response.context["total_amount"], Decimal("350.00"))
+        html = response.content.decode()
+        self.assertLess(html.index("Alpha Card"), html.index("Beta Card"))
