@@ -1190,7 +1190,11 @@ def debt_list(request):
     page_number = request.GET.get("page")
     page_obj = paginator.get_page(page_number)
     active_debts = [debt for debt in page_obj.object_list if debt.is_active]
-    payments = DebtPayment.objects.filter(user=request.user).select_related("debt", "account", "category")
+    payments = (
+        DebtPayment.objects.filter(user=request.user)
+        .select_related("debt", "account", "category")
+        .order_by("date", "created_at")
+    )
     card_installments = card_installment_debts(request.user)
     active_total = sum((debt.current_balance for debt in active_debts), Decimal("0.00"))
     monthly_total = sum((debt.monthly_payment for debt in active_debts if debt.monthly_payment is not None), Decimal("0.00"))
