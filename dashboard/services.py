@@ -259,7 +259,7 @@ def dashboard_snapshot(user, year, month, as_of=None):
         "period_month": month,
         "period_label": f"{month_labels[month - 1]} de {year}",
         "months": [(number, label.title()) for number, label in enumerate(month_labels, start=1)],
-        "years": range(as_of.year - 5, as_of.year + 2),
+        "years": range(2025, max(as_of.year + 2, year + 1)),
         "income": income,
         "expenses": net_expenses,
         "refunds": refunds,
@@ -1339,5 +1339,5 @@ def charts_snapshot(user, year, month, account=None, card=None, category=None):
         "period_month": month,
         "period_label": f"{month_labels[month - 1]} de {year}",
         "months": [(number, label.title()) for number, label in enumerate(month_labels, start=1)],
-        "years": range(timezone.localdate().year - 5, timezone.localdate().year + 2),
+        "years": range(2025, max(timezone.localdate().year + 2, year + 1)),
     }

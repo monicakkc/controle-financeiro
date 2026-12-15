@@ -1973,7 +1973,7 @@ def recurring_list(request):
         "period_month": month,
         "period_year": year,
         "months": [(number, label.title()) for number, label in enumerate(month_labels, start=1)],
-        "years": range(today.year - 1, today.year + 3),
+        "years": range(2025, max(today.year + 3, year + 1)),
     })
 
 
@@ -2279,7 +2279,7 @@ def prepaid_card_entry_list(request):
         "period_month": month,
         "period_label": f"{month:02d}/{year}",
         "months": list(enumerate(month_labels, start=1)),
-        "years": range(today.year - 5, today.year + 3),
+        "years": range(2025, max(today.year + 3, year + 1)),
     })
 
 
@@ -2995,7 +2995,7 @@ def card_transaction_list(request):
         "period_month": month,
         "period_label": f"{month:02d}/{year}",
         "months": list(enumerate(month_labels, start=1)),
-        "years": range(today.year - 5, today.year + 3),
+        "years": range(2025, max(today.year + 3, year + 1)),
     })
 
 
