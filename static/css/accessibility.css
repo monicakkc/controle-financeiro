@@ -985,3 +985,37 @@ small.negative-value,
 .nav-chevron {
   font-size: 12px;
 }
+
+/* Ações de linha em formato só-ícone (o texto fica no title/aria-label) */
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  height: 36px;
+  padding: 0 8px;
+  border-radius: 10px;
+  color: var(--wine);
+  font-size: 16px;
+  line-height: 1;
+  text-decoration: none;
+}
+
+.row-actions .icon-btn {
+  font-size: 16px;
+}
+
+.icon-btn:hover {
+  background: #fbf0d2;
+}
+
+button.icon-btn {
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.icon-btn.danger-action {
+  color: #b02a30;
+}

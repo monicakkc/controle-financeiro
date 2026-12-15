@@ -325,7 +325,8 @@ class DebtAndGoalFlowTests(FinancialTestCase):
         self.assertEqual(snapshot["expenses"], Decimal("50.00"))
         self.assertEqual(snapshot["account_rows"][0]["balance"], Decimal("450.00"))
 
-        listing = self.client.get(reverse("movement_list"))
+        # Lista sem parâmetros redireciona para o mês corrente; seguir o redirect.
+        listing = self.client.get(reverse("movement_list"), follow=True)
         self.assertContains(listing, "Editar pagamento")
         self.assertContains(listing, reverse("debt_payment_edit", args=[payment.pk]))
         self.assertContains(listing, reverse("debt_payment_cancel", args=[payment.pk]))
@@ -359,7 +360,7 @@ class DebtAndGoalFlowTests(FinancialTestCase):
         self.assertEqual(balances[self.account.pk], Decimal("475.00"))
         self.assertEqual(balances[self.reserve.pk], Decimal("25.00"))
 
-        listing = self.client.get(reverse("movement_list"))
+        listing = self.client.get(reverse("movement_list"), follow=True)
         self.assertContains(listing, "Editar aporte")
         self.assertContains(listing, reverse("goal_contribution_edit", args=[contribution.pk]))
         self.assertContains(listing, reverse("goal_contribution_cancel", args=[contribution.pk]))

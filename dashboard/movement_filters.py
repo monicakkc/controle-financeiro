@@ -108,7 +108,7 @@ def filter_movements(user, params=None):
             if data.get("ate"):
                 queryset = queryset.filter(competence_date__lte=data["ate"])
 
-    queryset = queryset.order_by("-competence_date", "-created_at")
+    queryset = queryset.order_by("competence_date", "created_at")
     # Totais do filtro: cancelados nunca somam (mesma regra do painel). Sem um
     # filtro explícito de situação, só realizados (confirmado/conciliado) somam;
     # previsto/pendente só somam quando a pessoa filtra por essa situação.

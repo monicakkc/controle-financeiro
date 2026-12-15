@@ -19,7 +19,7 @@
         <div class="filter-field"><label for="{{ filter_form.origem.id_for_label }}">{{ filter_form.origem.label }}</label>{{ filter_form.origem }}</div>
         <div class="filter-field"><label for="{{ filter_form.de.id_for_label }}">{{ filter_form.de.label }}</label>{{ filter_form.de }}</div>
         <div class="filter-field"><label for="{{ filter_form.ate.id_for_label }}">{{ filter_form.ate.label }}</label>{{ filter_form.ate }}</div>
-        <div class="filter-actions"><button class="primary-link" type="submit">Filtrar</button><a class="secondary-link" href="{% url 'movement_list' %}">Limpar</a></div>
+        <div class="filter-actions"><button class="primary-link" type="submit">Filtrar</button><a class="secondary-link" href="{% url 'movement_list' %}">Mês atual</a><a class="secondary-link" href="{% url 'movement_list' %}?todos=1">Limpar (ver tudo)</a></div>
       </form>
       {% if filter_form.errors %}<div class="form-error">{% for field in filter_form %}{% for error in field.errors %}<div>{{ field.label }}: {{ error }}</div>{% endfor %}{% endfor %}</div>{% endif %}
     </details>
@@ -44,17 +44,17 @@
         <td class="numeric">R$ {{ movement.amount|brl }}</td>
         <td>
           <div class="row-actions">
-            <a href="{% url 'movement_history' movement.id %}">Histórico</a>
+            <a href="{% url 'movement_history' movement.id %}" class="icon-btn" aria-label="Histórico" title="Histórico">◷</a>
             {% if movement.status != "cancelled" %}
               {% if movement.debt_payment %}
-                <a href="{% url 'debt_payment_edit' movement.debt_payment.id %}">Editar pagamento</a>
-                <form method="post" action="{% url 'debt_payment_cancel' movement.debt_payment.id %}" onsubmit="return confirm('Cancelar este pagamento de dívida? O registro permanecerá no histórico.');">{% csrf_token %}<button type="submit" class="text-action danger-action">Cancelar pagamento</button></form>
+                <a href="{% url 'debt_payment_edit' movement.debt_payment.id %}" class="icon-btn" aria-label="Editar pagamento" title="Editar pagamento">✎</a>
+                <form method="post" action="{% url 'debt_payment_cancel' movement.debt_payment.id %}" onsubmit="return confirm('Cancelar este pagamento de dívida? O registro permanecerá no histórico.');">{% csrf_token %}<button type="submit" class="icon-btn text-action danger-action" aria-label="Cancelar pagamento" title="Cancelar pagamento">✕</button></form>
               {% elif movement.goal_contribution %}
-                <a href="{% url 'goal_contribution_edit' movement.goal_contribution.id %}">Editar aporte</a>
-                <form method="post" action="{% url 'goal_contribution_cancel' movement.goal_contribution.id %}" onsubmit="return confirm('Cancelar este movimento do objetivo? O registro permanecerá no histórico.');">{% csrf_token %}<button type="submit" class="text-action danger-action">Cancelar aporte</button></form>
+                <a href="{% url 'goal_contribution_edit' movement.goal_contribution.id %}" class="icon-btn" aria-label="Editar aporte" title="Editar aporte">✎</a>
+                <form method="post" action="{% url 'goal_contribution_cancel' movement.goal_contribution.id %}" onsubmit="return confirm('Cancelar este movimento do objetivo? O registro permanecerá no histórico.');">{% csrf_token %}<button type="submit" class="icon-btn text-action danger-action" aria-label="Cancelar aporte" title="Cancelar aporte">✕</button></form>
               {% else %}
-                <a href="{% url 'movement_edit' movement.id %}">Editar</a>
-                <form method="post" action="{% url 'movement_cancel' movement.id %}" onsubmit="return confirm('Cancelar esta movimentação? O registro permanecerá no histórico.');">{% csrf_token %}<button type="submit" class="text-action danger-action">Cancelar</button></form>
+                <a href="{% url 'movement_edit' movement.id %}" class="icon-btn" aria-label="Editar" title="Editar">✎</a>
+                <form method="post" action="{% url 'movement_cancel' movement.id %}" onsubmit="return confirm('Cancelar esta movimentação? O registro permanecerá no histórico.');">{% csrf_token %}<button type="submit" class="icon-btn text-action danger-action" aria-label="Cancelar" title="Cancelar">✕</button></form>
               {% endif %}
             {% endif %}
           </div>
@@ -62,7 +62,7 @@
       </tr>
       {% endfor %}
       </tbody></table></div>
-      {% elif has_active_filters %}<div class="empty-state"><span class="empty-state-icon">⌕</span><strong>Nenhum resultado para estes filtros</strong><p>Ajuste a busca ou remova algum filtro para ver mais movimentações.</p><a class="secondary-link" href="{% url 'movement_list' %}">Limpar filtros</a></div>
+      {% elif has_active_filters %}<div class="empty-state"><span class="empty-state-icon">⌕</span><strong>Nenhum resultado para estes filtros</strong><p>Ajuste a busca ou remova algum filtro para ver mais movimentações.</p><a class="secondary-link" href="{% url 'movement_list' %}?todos=1">Limpar filtros (ver tudo)</a></div>
       {% else %}<div class="empty-state"><span class="empty-state-icon">↕</span><strong>Nenhuma movimentação registrada</strong><p>Cadastre uma receita, despesa ou transferência para começar seu histórico.</p><a class="primary-link" href="{% url 'movement_create' %}">Registrar movimentação</a></div>{% endif %}
       {% if page_obj and page_obj.paginator.num_pages > 1 %}
       <div class="pagination" style="margin-top:16px;display:flex;justify-content:center;gap:6px;font-size:12px;">

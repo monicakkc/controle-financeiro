@@ -21,7 +21,7 @@
       {% if batch.status == 'imported' or batch.status == 'undone' %}
       <div class="form-actions" style="margin:0 0 14px">
         <a class="secondary-link" href="{% url 'csv_import_report' batch.id %}">Relatório do lote</a>
-        {% if batch.status == 'imported' %}<form method="post" action="{% url 'csv_import_undo' batch.id %}" onsubmit="return confirm('Desfazer esta importação? As movimentações criadas serão canceladas (com auditoria) e o lote ficará como desfeito.');">{% csrf_token %}<button type="submit" class="secondary-link danger-action">Desfazer importação</button></form>{% endif %}
+        {% if batch.status == 'imported' %}<form method="post" action="{% url 'csv_import_undo' batch.id %}" onsubmit="return confirm('Desfazer esta importação? As movimentações criadas serão canceladas (com auditoria) e o lote ficará como desfeito.');">{% csrf_token %}<button type="submit" class="icon-btn secondary-link danger-action" aria-label="Desfazer importação" title="Desfazer importação">↩</button></form>{% endif %}
       </div>
       {% endif %}
       {% if not is_imported %}

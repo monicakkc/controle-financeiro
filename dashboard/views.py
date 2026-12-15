@@ -3014,6 +3014,18 @@ def card_invoice_history(request, invoice_id):
 def movement_list(request):
     from django.core.paginator import Paginator
 
+    # Padrão: mês corrente (visível na URL e editável nos filtros).
+    # ?todos=1 mostra tudo; qualquer filtro explícito também substitui o padrão.
+    filter_keys = ("q", "tipo", "conta", "categoria", "situacao", "origem", "de", "ate")
+    if not request.GET.get("todos") and not any(key in request.GET for key in filter_keys):
+        from calendar import monthrange
+
+        today = timezone.localdate()
+        params = request.GET.copy()
+        params["de"] = today.replace(day=1).isoformat()
+        params["ate"] = today.replace(day=monthrange(today.year, today.month)[1]).isoformat()
+        return redirect(f"{reverse('movement_list')}?{params.urlencode()}")
+
     filter_form, movements, totals, filters_applied = filter_movements(request.user, request.GET)
     paginator = Paginator(movements, 50)
     page_number = request.GET.get("page")
@@ -3021,8 +3033,11 @@ def movement_list(request):
 
     params = request.GET.copy()
     params.pop("page", None)
+    params.pop("todos", None)
     querystring = params.urlencode()
-    has_active_filters = any(value for key, value in request.GET.items() if key != "page" and value)
+    has_active_filters = any(
+        value for key, value in request.GET.items() if key not in ("page", "todos") and value
+    )
 
     return render(request, "dashboard/movements.html", {
         "movements": page_obj.object_list,
@@ -3040,7 +3055,31 @@ def movement_list(request):
 
 @login_required
 def movement_create(request):
-    form = FinancialMovementForm(request.POST or None, user=request.user)
+    initial = {}
+    if request.method == "GET":
+        # Atalho do Orçamento ("Lançar realizado"): categoria, valor sugerido e mês.
+        categoria = Category.objects.filter(user=request.user, pk=request.GET.get("categoria", "")).first()
+        if categoria is not None:
+            initial["category"] = categoria.pk
+            initial["movement_type"] = (
+                FinancialMovement.MovementType.INCOME
+                if categoria.kind == Category.Kind.INCOME
+                else FinancialMovement.MovementType.EXPENSE
+            )
+        try:
+            valor = Decimal(request.GET.get("valor", ""))
+            if valor > 0:
+                initial["amount"] = valor
+        except Exception:
+            pass
+        try:
+            mes = int(request.GET.get("mes", ""))
+            ano = int(request.GET.get("ano", ""))
+            if 1 <= mes <= 12:
+                initial["competence_date"] = date(ano, mes, 1)
+        except Exception:
+            pass
+    form = FinancialMovementForm(request.POST or None, user=request.user, initial=initial)
     form.instance.user = request.user
     if request.method == "POST" and form.is_valid():
         with transaction.atomic():

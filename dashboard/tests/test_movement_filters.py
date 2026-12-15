@@ -173,7 +173,12 @@ class MovementFilterTests(TestCase):
         self.assertEqual(len(second.context["movements"]), 1)
 
     def test_other_user_data_is_hidden_and_filter_choices_are_scoped(self):
-        own = self._movement(description="Minha despesa")
+        from django.utils import timezone
+
+        own = self._movement(
+            description="Minha despesa",
+            competence_date=timezone.localdate().replace(day=10),
+        )
         other_movement = FinancialMovement.objects.create(
             user=self.other,
             description="Despesa do outro",
@@ -186,7 +191,8 @@ class MovementFilterTests(TestCase):
             category=self.other_category,
         )
 
-        response = self.client.get(reverse("movement_list"))
+        # Sem parâmetros, a lista redireciona para o mês corrente (padrão novo).
+        response = self.client.get(reverse("movement_list"), follow=True)
         self.assertEqual(self._ids(response), {own.pk})
         self.assertNotContains(response, other_movement.description)
 
@@ -198,3 +204,55 @@ class MovementFilterTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertFalse(response.context["filters_applied"])
         self.assertNotContains(response, other_movement.description)
+
+    def test_bare_list_redirects_to_current_month_and_todos_shows_all(self):
+        from calendar import monthrange
+
+        from django.utils import timezone
+
+        today = timezone.localdate()
+        first = today.replace(day=1)
+        last = today.replace(day=monthrange(today.year, today.month)[1])
+        this_month = self._movement(description="Este mês", competence_date=today.replace(day=10))
+        last_month = self._movement(description="Mês passado", competence_date=first.fromordinal(first.toordinal() - 1))
+
+        response = self.client.get(reverse("movement_list"))
+        self.assertEqual(response.status_code, 302)
+        self.assertIn(f"de={first.isoformat()}", response.url)
+        self.assertIn(f"ate={last.isoformat()}", response.url)
+
+        followed = self.client.get(reverse("movement_list"), follow=True)
+        self.assertEqual(self._ids(followed), {this_month.pk})
+
+        everything = self.client.get(reverse("movement_list"), {"todos": "1"})
+        self.assertEqual(everything.status_code, 200)
+        self.assertEqual(self._ids(everything), {this_month.pk, last_month.pk})
+
+    def test_list_is_sorted_ascending_by_date(self):
+        from django.utils import timezone
+
+        today = timezone.localdate()
+        older = self._movement(description="Antigo", competence_date=today.replace(day=2))
+        newer = self._movement(description="Novo", competence_date=today.replace(day=20))
+
+        response = self.client.get(reverse("movement_list"), {"todos": "1"})
+        movements = list(response.context["movements"])
+        self.assertEqual([m.pk for m in movements], [older.pk, newer.pk])
+
+    def test_budget_shortcut_prefills_movement_form(self):
+        from decimal import Decimal as D
+
+        response = self.client.get(reverse("movement_create"), {
+            "categoria": str(self.food.pk), "valor": "321.45", "mes": 3, "ano": 2027,
+        })
+        self.assertEqual(response.status_code, 200)
+        initial = response.context["form"].initial
+        self.assertEqual(initial["category"], self.food.pk)
+        self.assertEqual(initial["movement_type"], FinancialMovement.MovementType.EXPENSE)
+        self.assertEqual(initial["amount"], D("321.45"))
+        self.assertEqual(initial["competence_date"], date(2027, 3, 1))
+
+        # Categoria de outro usuário é ignorada (sem erro).
+        response = self.client.get(reverse("movement_create"), {"categoria": str(self.other_category.pk)})
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("category", response.context["form"].initial)

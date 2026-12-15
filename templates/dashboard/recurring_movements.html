@@ -32,13 +32,13 @@
         <td>{{ row.next_date|date:"d/m/Y"|default:"—" }}</td>
         <td class="numeric">{{ row.generated_count }}</td>
         <td><div class="row-actions">
-          <a href="{% url 'recurring_edit' row.rule.id %}">Editar</a>
+          <a href="{% url 'recurring_edit' row.rule.id %}" class="icon-btn" aria-label="Editar" title="Editar">✎</a>
           {% if row.state == 'Ativa' %}
-          <form method="post" action="{% url 'recurring_generate_next' row.rule.id %}">{% csrf_token %}<button type="submit" class="text-action">Gerar próxima</button></form>
+          <form method="post" action="{% url 'recurring_generate_next' row.rule.id %}">{% csrf_token %}<button type="submit" class="icon-btn text-action" aria-label="Gerar próxima" title="Gerar próxima">↻</button></form>
           {% endif %}
           {% if row.state != 'Encerrada' %}
-          <form method="post" action="{% url 'recurring_toggle' row.rule.id %}">{% csrf_token %}<button type="submit" class="text-action">{% if row.state == 'Ativa' %}Pausar{% else %}Reativar{% endif %}</button></form>
-          <form method="post" action="{% url 'recurring_stop' row.rule.id %}" onsubmit="return confirm('Encerrar esta recorrência? As previsões já geradas serão preservadas.');">{% csrf_token %}<button type="submit" class="text-action danger-action">Encerrar</button></form>
+          <form method="post" action="{% url 'recurring_toggle' row.rule.id %}">{% csrf_token %}<button type="submit" class="text-action icon-btn" aria-label="{% if row.state == 'Ativa' %}Pausar{% else %}Reativar{% endif %}" title="{% if row.state == 'Ativa' %}Pausar{% else %}Reativar{% endif %}">{% if row.state == 'Ativa' %}⏸{% else %}↺{% endif %}</button></form>
+          <form method="post" action="{% url 'recurring_stop' row.rule.id %}" onsubmit="return confirm('Encerrar esta recorrência? As previsões já geradas serão preservadas.');">{% csrf_token %}<button type="submit" class="icon-btn text-action danger-action" aria-label="Encerrar" title="Encerrar">■</button></form>
           {% endif %}
         </div></td>
       </tr>
