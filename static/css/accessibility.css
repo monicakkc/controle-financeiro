@@ -695,6 +695,11 @@ tbody tr:hover {
   color: #f4c95e;
 }
 
+.login-card a.primary-button,
+.login-card a.primary-button:hover {
+  color: #471525;
+}
+
 .demo-box {
   display: grid;
   gap: 4px;
