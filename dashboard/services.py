@@ -327,6 +327,30 @@ def dashboard_snapshot(user, year, month, as_of=None):
     expenses_breakdown = _flow_breakdown(expense_by_bucket)
     result_breakdown = _flow_breakdown(result_by_bucket, result_visible)
 
+    # Fluxo do mês de cada grupo de contas (cards separados por tipo no topo)
+    # e dos buckets sem conta bancária própria (cartões / sem conta).
+    for group in account_groups:
+        bucket = group["account_type"]
+        group["income"] = income_by_bucket.get(bucket, ZERO)
+        group["expenses"] = expense_by_bucket.get(bucket, ZERO)
+        group["result"] = result_by_bucket.get(bucket, ZERO)
+
+    def _bucket_flow(bucket):
+        return {
+            "bucket": bucket,
+            "label": bucket_labels[bucket],
+            "income": income_by_bucket.get(bucket, ZERO),
+            "expenses": expense_by_bucket.get(bucket, ZERO),
+            "result": result_by_bucket.get(bucket, ZERO),
+            "visible": (
+                income_by_bucket.get(bucket, ZERO) != ZERO
+                or expense_by_bucket.get(bucket, ZERO) != ZERO
+            ),
+        }
+
+    cards_flow = _bucket_flow("cards")
+    no_account_flow = _bucket_flow("no_account")
+
     missing_settlement_movements = posted.filter(
         settlement_date__isnull=True,
     ).exclude(
@@ -362,6 +386,8 @@ def dashboard_snapshot(user, year, month, as_of=None):
         "refunds": refunds,
         "result": income - net_expenses,
         "result_breakdown": result_breakdown,
+        "cards_flow": cards_flow,
+        "no_account_flow": no_account_flow,
         "account_rows": account_rows,
         "account_groups": account_groups,
         "account_count": len(accounts),

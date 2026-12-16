@@ -814,32 +814,16 @@ tbody tr:hover {
   padding: 10px 12px;
 }
 
-/* Linhas por tipo de conta dentro dos cards de resumo da Visão do mês */
-.card-breakdown {
-  border-top: 1px dashed #e5dfdc;
-  display: grid;
-  gap: 4px;
-  list-style: none;
-  margin: 10px 0 0;
-  padding: 8px 0 0;
+/* Seções de cards por tipo de conta na Visão do mês (sem somar os tipos) */
+.account-type-section {
+  margin-top: 22px;
 }
 
-.card-breakdown li {
-  color: #6f675c;
-  display: flex;
-  font-size: 12px;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.card-breakdown li b {
+.account-type-heading {
   color: #393438;
+  font-size: 20px;
   font-weight: 600;
-  white-space: nowrap;
-}
-
-.card-breakdown li b.negative-value {
-  color: #b02a30;
+  margin: 0 0 10px;
 }
 
 .login-footnote {

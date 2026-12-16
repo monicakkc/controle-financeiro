@@ -206,6 +206,20 @@ class DashboardAccountGroupsTests(AccountTypeGroupsBase):
                 snapshot[total_key],
             )
 
+        # Fluxo do mês dentro de cada grupo (cards separados por tipo no topo).
+        self.assertEqual(corrente["income"], Decimal("0.00"))
+        self.assertEqual(corrente["expenses"], Decimal("70.00"))
+        self.assertEqual(corrente["result"], Decimal("-70.00"))
+        self.assertEqual(aplicacao["income"], Decimal("300.00"))
+        self.assertEqual(aplicacao["expenses"], Decimal("25.00"))
+        self.assertEqual(aplicacao["result"], Decimal("275.00"))
+        self.assertEqual(dinheiro["income"], Decimal("0.00"))
+        self.assertTrue(snapshot["cards_flow"]["visible"])
+        self.assertEqual(snapshot["cards_flow"]["label"], "Cartões")
+        self.assertEqual(snapshot["cards_flow"]["expenses"], Decimal("60.00"))
+        self.assertEqual(snapshot["cards_flow"]["result"], Decimal("-60.00"))
+        self.assertFalse(snapshot["no_account_flow"]["visible"])
+
     def test_dashboard_page_renders_groups_and_subtotals(self):
         response = self.client.get(f"{reverse('dashboard')}?mes=3&ano=2026")
         self.assertEqual(response.status_code, 200)
@@ -217,13 +231,13 @@ class DashboardAccountGroupsTests(AccountTypeGroupsBase):
         self.assertEqual([g["label"] for g in groups][0], "Conta corrente")
         content = response.content.decode()
         self.assertLess(content.index("Conta corrente"), content.index("Conta de aplicação"))
-        # Cards do topo: separação por tipo dentro de cada card.
-        self.assertContains(response, "card-breakdown")
-        self.assertEqual(response.context["income_breakdown"][0]["amount"], Decimal("300.00"))
-        self.assertEqual(
-            [b["bucket"] for b in response.context["expenses_breakdown"]],
-            ["bank", "investment", "cards"],
-        )
+        # Cards do topo: uma seção por tipo, sem total somado entre tipos.
+        self.assertContains(response, "account-type-section")
+        self.assertContains(response, "account-type-heading")
+        self.assertNotContains(response, "Saldo atual consolidado")
+        self.assertEqual(response.context["account_groups"][0]["result"], Decimal("-70.00"))
+        self.assertEqual(response.context["account_groups"][1]["result"], Decimal("275.00"))
+        self.assertEqual(response.context["cards_flow"]["expenses"], Decimal("60.00"))
         self.assertContains(response, "R$ 275,00")
 
     def test_only_present_types_form_groups_and_users_are_isolated(self):

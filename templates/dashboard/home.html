@@ -25,13 +25,42 @@
       </form>
     </section>
 
-    <section class="summary-grid dashboard-summary-grid" aria-label="Resumo financeiro">
-      <article class="summary-card"><div class="card-heading"><span>Saldo anterior</span><span class="card-symbol navy">▤</span></div><strong{% if previous_balance < 0 %} class="negative-value"{% endif %}>R$ {{ previous_balance|brl }}</strong><span class="card-foot">Em {{ previous_as_of|date:"d/m/Y" }} · início de {{ period_label }}</span>{% if account_groups %}<ul class="card-breakdown">{% for group in account_groups %}<li><span>{{ group.label }}</span><b{% if group.previous_balance < 0 %} class="negative-value"{% endif %}>R$ {{ group.previous_balance|brl }}</b></li>{% endfor %}</ul>{% endif %}</article>
-      <article class="summary-card"><div class="card-heading"><span>Receitas realizadas</span><span class="card-symbol green">↗</span></div><strong>R$ {{ income|brl }}</strong><span class="card-foot">Por competência · {{ period_label }}</span>{% if income_breakdown %}<ul class="card-breakdown">{% for item in income_breakdown %}<li><span>{{ item.label }}</span><b>R$ {{ item.amount|brl }}</b></li>{% endfor %}</ul>{% endif %}</article>
-      <article class="summary-card"><div class="card-heading"><span>Despesas líquidas</span><span class="card-symbol burgundy">↘</span></div><strong>R$ {{ expenses|brl }}</strong><span class="card-foot">Inclui compras de cartão realizadas · {{ period_label }}</span>{% if expenses_breakdown %}<ul class="card-breakdown">{% for item in expenses_breakdown %}<li><span>{{ item.label }}</span><b{% if item.amount < 0 %} class="negative-value"{% endif %}>R$ {{ item.amount|brl }}</b></li>{% endfor %}</ul>{% endif %}</article>
-      <article class="summary-card"><div class="card-heading"><span>Resultado do mês</span><span class="card-symbol honey">≈</span></div><strong{% if result < 0 %} class="negative-value"{% endif %}>R$ {{ result|brl }}</strong><span class="card-foot">Receitas menos despesas líquidas</span>{% if result_breakdown %}<ul class="card-breakdown">{% for item in result_breakdown %}<li><span>{{ item.label }}</span><b{% if item.amount < 0 %} class="negative-value"{% endif %}>R$ {{ item.amount|brl }}</b></li>{% endfor %}</ul>{% endif %}</article>
-      <article class="summary-card"><div class="card-heading"><span>Saldo atual consolidado</span><span class="card-symbol navy">▤</span></div><strong{% if consolidated_balance < 0 %} class="negative-value"{% endif %}>R$ {{ consolidated_balance|brl }}</strong><span class="card-foot">{{ account_count }} conta{{ account_count|pluralize:"s" }} ativa{{ account_count|pluralize:"s" }}</span>{% if account_groups %}<ul class="card-breakdown">{% for group in account_groups %}<li><span>{{ group.label }}</span><b{% if group.current_balance < 0 %} class="negative-value"{% endif %}>R$ {{ group.current_balance|brl }}</b></li>{% endfor %}</ul>{% endif %}</article>
-      <article class="summary-card"><div class="card-heading"><span>{% if is_projection %}Saldo projetado{% else %}Saldo no fim do período{% endif %}</span><span class="card-symbol honey">↗</span></div><strong{% if projected_consolidated_balance < 0 %} class="negative-value"{% endif %}>R$ {{ projected_consolidated_balance|brl }}</strong><span class="card-foot">Até {{ projection_through_date|date:"d/m/Y" }} · {{ period_label }}</span>{% if account_groups %}<ul class="card-breakdown">{% for group in account_groups %}<li><span>{{ group.label }}</span><b{% if group.projected_balance < 0 %} class="negative-value"{% endif %}>R$ {{ group.projected_balance|brl }}</b></li>{% endfor %}</ul>{% endif %}</article>
+    {% for group in account_groups %}
+    <section class="account-type-section" aria-label="{{ group.label }}">
+      <h2 class="account-type-heading">{{ group.label }}</h2>
+      <div class="summary-grid dashboard-summary-grid">
+        <article class="summary-card"><div class="card-heading"><span>Saldo anterior</span><span class="card-symbol navy">▤</span></div><strong{% if group.previous_balance < 0 %} class="negative-value"{% endif %}>R$ {{ group.previous_balance|brl }}</strong><span class="card-foot">Em {{ previous_as_of|date:"d/m/Y" }} · início de {{ period_label }}</span></article>
+        <article class="summary-card"><div class="card-heading"><span>Receitas realizadas</span><span class="card-symbol green">↗</span></div><strong>R$ {{ group.income|brl }}</strong><span class="card-foot">Por competência · {{ period_label }}</span></article>
+        <article class="summary-card"><div class="card-heading"><span>Despesas líquidas</span><span class="card-symbol burgundy">↘</span></div><strong{% if group.expenses < 0 %} class="negative-value"{% endif %}>R$ {{ group.expenses|brl }}</strong><span class="card-foot">Neste tipo · {{ period_label }}</span></article>
+        <article class="summary-card"><div class="card-heading"><span>Resultado do mês</span><span class="card-symbol honey">≈</span></div><strong{% if group.result < 0 %} class="negative-value"{% endif %}>R$ {{ group.result|brl }}</strong><span class="card-foot">Receitas menos despesas · neste tipo</span></article>
+        <article class="summary-card"><div class="card-heading"><span>Saldo atual</span><span class="card-symbol navy">▤</span></div><strong{% if group.current_balance < 0 %} class="negative-value"{% endif %}>R$ {{ group.current_balance|brl }}</strong><span class="card-foot">{{ group.count }} conta{{ group.count|pluralize:"s" }} ativa{{ group.count|pluralize:"s" }} neste tipo</span></article>
+        <article class="summary-card"><div class="card-heading"><span>{% if is_projection %}Saldo projetado{% else %}Saldo no fim do período{% endif %}</span><span class="card-symbol honey">↗</span></div><strong{% if group.projected_balance < 0 %} class="negative-value"{% endif %}>R$ {{ group.projected_balance|brl }}</strong><span class="card-foot">Até {{ projection_through_date|date:"d/m/Y" }} · {{ period_label }}</span></article>
+      </div>
+    </section>
+    {% endfor %}
+    {% if cards_flow.visible %}
+    <section class="account-type-section" aria-label="Cartões">
+      <h2 class="account-type-heading">Cartões</h2>
+      <div class="summary-grid dashboard-summary-grid">
+        <article class="summary-card"><div class="card-heading"><span>Despesas líquidas</span><span class="card-symbol burgundy">↘</span></div><strong{% if cards_flow.expenses < 0 %} class="negative-value"{% endif %}>R$ {{ cards_flow.expenses|brl }}</strong><span class="card-foot">Compras de cartão e consumo pré-pago · {{ period_label }}</span></article>
+        <article class="summary-card"><div class="card-heading"><span>Resultado do mês</span><span class="card-symbol honey">≈</span></div><strong{% if cards_flow.result < 0 %} class="negative-value"{% endif %}>R$ {{ cards_flow.result|brl }}</strong><span class="card-foot">Receitas menos despesas · cartões</span></article>
+      </div>
+    </section>
+    {% endif %}
+    {% if no_account_flow.visible %}
+    <section class="account-type-section" aria-label="Sem conta">
+      <h2 class="account-type-heading">Sem conta</h2>
+      <div class="summary-grid dashboard-summary-grid">
+        <article class="summary-card"><div class="card-heading"><span>Receitas realizadas</span><span class="card-symbol green">↗</span></div><strong>R$ {{ no_account_flow.income|brl }}</strong><span class="card-foot">Por competência · {{ period_label }}</span></article>
+        <article class="summary-card"><div class="card-heading"><span>Despesas líquidas</span><span class="card-symbol burgundy">↘</span></div><strong{% if no_account_flow.expenses < 0 %} class="negative-value"{% endif %}>R$ {{ no_account_flow.expenses|brl }}</strong><span class="card-foot">Lançamentos sem conta · {{ period_label }}</span></article>
+        <article class="summary-card"><div class="card-heading"><span>Resultado do mês</span><span class="card-symbol honey">≈</span></div><strong{% if no_account_flow.result < 0 %} class="negative-value"{% endif %}>R$ {{ no_account_flow.result|brl }}</strong><span class="card-foot">Receitas menos despesas · sem conta</span></article>
+      </div>
+    </section>
+    {% endif %}
+    {% if not account_groups %}
+    <section class="panel"><div class="empty-state compact-empty"><div class="chart-icon">▱</div><strong>Cadastre sua primeira conta</strong><span>Os saldos por tipo aparecerão aqui assim que você cadastrar uma conta corrente ou de aplicação.</span><a class="text-link" href="{% url 'account_create' %}">Cadastrar conta</a></div></section>
+    {% endif %}
+    <section class="summary-grid dashboard-summary-grid" aria-label="Pendências">
       <article class="summary-card"><div class="card-heading"><span>Pendências</span><span class="card-symbol burgundy">⚑</span></div><strong>{{ pending_count }} {% if pending_count == 1 %}item{% else %}itens{% endif %}</strong><span class="card-foot">Vencidas: R$ {{ pending_overdue_total|brl }} · <a class="text-link" href="{% url 'pending_obligations' %}">Ver pendências</a></span></article>
     </section>
 
