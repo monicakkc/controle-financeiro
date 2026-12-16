@@ -11,7 +11,8 @@ from django.db.models import F, Q
 
 class FinancialAccount(models.Model):
     class AccountType(models.TextChoices):
-        BANK = "bank", "Conta bancária"
+        BANK = "bank", "Conta corrente"
+        INVESTMENT = "investment", "Conta de aplicação"
         CASH = "cash", "Dinheiro"
         PREPAID = "prepaid", "Cartão pré-pago"
 

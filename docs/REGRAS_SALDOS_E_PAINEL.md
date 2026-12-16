@@ -22,6 +22,7 @@
 - Movimentações confirmadas/conciliadas sem data de liquidação não alteram saldos e são sinalizadas no painel.
 - Ajustes de saldo ficam fora do cálculo porque o modelo atual não informa se o ajuste aumenta ou reduz o saldo; o painel sinaliza essa pendência.
 - O consolidado soma as contas ativas em BRL. Câmbio e contas em outras moedas ainda não são suportados na interface.
+- Tipos de conta: **conta corrente** (`bank`), **conta de aplicação** (`investment`), dinheiro (`cash`) e cartão pré-pago (`prepaid`). Na Visão do mês, “Contas e saldos” agrupa as contas ativas por tipo presente, com subtotal anterior/atual/projetado por grupo; o consolidado é a soma dos grupos.
 
 ## Saldo ao fim do período e projeção
 

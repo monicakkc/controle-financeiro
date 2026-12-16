@@ -1,0 +1,158 @@
+"""Tipo 'Conta de aplicação' e agrupamento por tipo na Visão do mês."""
+from datetime import date
+from decimal import Decimal
+
+from django.contrib.auth import get_user_model
+from django.test import TestCase
+from django.urls import reverse
+
+from dashboard.models import FinancialAccount, FinancialMovement
+from dashboard.services import dashboard_snapshot
+
+
+class AccountTypeGroupsBase(TestCase):
+    def setUp(self):
+        User = get_user_model()
+        self.user = User.objects.create_user(username="tipos-conta", password="qa-test-password")
+        self.client.force_login(self.user)
+        self.corrente = FinancialAccount.objects.create(
+            user=self.user, name="Corrente QA",
+            account_type=FinancialAccount.AccountType.BANK,
+            opening_balance=Decimal("1000.00"), opening_date=date(2026, 1, 1),
+        )
+        self.aplicacao = FinancialAccount.objects.create(
+            user=self.user, name="Aplicação QA",
+            account_type=FinancialAccount.AccountType.INVESTMENT,
+            opening_balance=Decimal("500.00"), opening_date=date(2026, 1, 1),
+        )
+        self.dinheiro = FinancialAccount.objects.create(
+            user=self.user, name="Dinheiro QA",
+            account_type=FinancialAccount.AccountType.CASH,
+            opening_balance=Decimal("100.00"), opening_date=date(2026, 1, 1),
+        )
+        self._populate_movements()
+
+    def _movement(self, description, amount, kind, account, when, **extra):
+        return FinancialMovement.objects.create(
+            user=self.user, description=description, amount=Decimal(amount),
+            movement_type=kind, competence_date=when, account=account, **extra,
+        )
+
+    def _populate_movements(self):
+        confirmed = FinancialMovement.Status.CONFIRMED
+        self._movement("Salário QA", "200.00", FinancialMovement.MovementType.INCOME,
+                       self.corrente, date(2026, 1, 10), status=confirmed,
+                       settlement_date=date(2026, 1, 10))
+        self._movement("Conta de luz QA", "50.00", FinancialMovement.MovementType.EXPENSE,
+                       self.corrente, date(2026, 2, 5), status=confirmed,
+                       settlement_date=date(2026, 2, 5))
+        self._movement("Transferência para aplicação QA", "100.00",
+                       FinancialMovement.MovementType.TRANSFER, self.corrente,
+                       date(2026, 3, 10), status=confirmed,
+                       settlement_date=date(2026, 3, 10), destination_account=self.aplicacao)
+        # Despesa prevista ainda em março entra só no projetado, não no atual.
+        self._movement("Internet prevista QA", "20.00", FinancialMovement.MovementType.EXPENSE,
+                       self.corrente, date(2026, 3, 20),
+                       status=FinancialMovement.Status.PLANNED, due_date=date(2026, 3, 20))
+
+
+class AccountTypeChoiceTests(AccountTypeGroupsBase):
+    def test_new_investment_type_and_stable_bank_code(self):
+        self.assertEqual(FinancialAccount.AccountType.BANK, "bank")
+        self.assertEqual(FinancialAccount.AccountType.BANK.label, "Conta corrente")
+        self.assertEqual(FinancialAccount.AccountType.INVESTMENT, "investment")
+        self.assertEqual(FinancialAccount.AccountType.INVESTMENT.label, "Conta de aplicação")
+        self.assertEqual(self.aplicacao.get_account_type_display(), "Conta de aplicação")
+
+    def test_account_create_form_accepts_investment_type(self):
+        response = self.client.get(reverse("account_create"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Conta de aplicação")
+        self.assertContains(response, "Conta corrente")
+        self.assertNotContains(response, "Conta bancária")
+
+        response = self.client.post(reverse("account_create"), {
+            "name": "Tesouro QA",
+            "account_type": "investment",
+            "opening_balance": "250.00",
+            "opening_date": "2026-03-01",
+        })
+        self.assertEqual(response.status_code, 302)
+        created = FinancialAccount.objects.get(user=self.user, name="Tesouro QA")
+        self.assertEqual(created.account_type, FinancialAccount.AccountType.INVESTMENT)
+
+    def test_account_edit_can_reclassify_bank_to_investment(self):
+        response = self.client.post(reverse("account_edit", args=[self.corrente.pk]), {
+            "name": "Corrente QA",
+            "account_type": "investment",
+            "opening_balance": "1000.00",
+            "opening_date": "2026-01-01",
+        })
+        self.assertEqual(response.status_code, 302)
+        self.corrente.refresh_from_db()
+        self.assertEqual(self.corrente.account_type, FinancialAccount.AccountType.INVESTMENT)
+
+
+class DashboardAccountGroupsTests(AccountTypeGroupsBase):
+    def snapshot(self):
+        return dashboard_snapshot(self.user, 2026, 3, as_of=date(2026, 3, 15))
+
+    def test_groups_split_by_type_with_subtotals_and_consolidated_intact(self):
+        snapshot = self.snapshot()
+        groups = snapshot["account_groups"]
+        self.assertEqual(
+            [g["account_type"] for g in groups],
+            ["bank", "investment", "cash"],
+        )
+        self.assertEqual(
+            [g["label"] for g in groups],
+            ["Conta corrente", "Conta de aplicação", "Dinheiro"],
+        )
+        by_type = {g["account_type"]: g for g in groups}
+
+        corrente = by_type["bank"]
+        self.assertEqual(corrente["count"], 1)
+        self.assertEqual(corrente["previous_balance"], Decimal("1150.00"))
+        self.assertEqual(corrente["current_balance"], Decimal("1050.00"))
+        self.assertEqual(corrente["projected_balance"], Decimal("1030.00"))
+
+        aplicacao = by_type["investment"]
+        self.assertEqual(aplicacao["previous_balance"], Decimal("500.00"))
+        self.assertEqual(aplicacao["current_balance"], Decimal("600.00"))
+        self.assertEqual(aplicacao["projected_balance"], Decimal("600.00"))
+
+        dinheiro = by_type["cash"]
+        self.assertEqual(dinheiro["current_balance"], Decimal("100.00"))
+
+        # O consolidado continua sendo a soma dos grupos (a transferência
+        # corrente→aplicação é neutra no total).
+        self.assertEqual(snapshot["previous_balance"], Decimal("1750.00"))
+        self.assertEqual(snapshot["consolidated_balance"], Decimal("1750.00"))
+        self.assertEqual(snapshot["projected_consolidated_balance"], Decimal("1730.00"))
+        self.assertEqual(
+            sum((g["projected_balance"] for g in groups), Decimal("0.00")),
+            snapshot["projected_consolidated_balance"],
+        )
+
+    def test_dashboard_page_renders_groups_and_subtotals(self):
+        response = self.client.get(f"{reverse('dashboard')}?mes=3&ano=2026")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Conta corrente")
+        self.assertContains(response, "Conta de aplicação")
+        self.assertContains(response, "Subtotal · Conta corrente")
+        self.assertContains(response, "Subtotal · Conta de aplicação")
+        groups = response.context["account_groups"]
+        self.assertEqual([g["label"] for g in groups][0], "Conta corrente")
+        content = response.content.decode()
+        self.assertLess(content.index("Conta corrente"), content.index("Conta de aplicação"))
+
+    def test_only_present_types_form_groups_and_users_are_isolated(self):
+        other = get_user_model().objects.create_user(username="tipos-outro", password="qa-test-password")
+        FinancialAccount.objects.create(
+            user=other, name="Só dinheiro", account_type=FinancialAccount.AccountType.CASH,
+            opening_balance=Decimal("42.00"), opening_date=date(2026, 1, 1),
+        )
+        snapshot = dashboard_snapshot(other, 2026, 3, as_of=date(2026, 3, 15))
+        self.assertEqual([g["account_type"] for g in snapshot["account_groups"]], ["cash"])
+        self.assertEqual(snapshot["account_groups"][0]["current_balance"], Decimal("42.00"))
+        self.assertEqual(snapshot["consolidated_balance"], Decimal("42.00"))

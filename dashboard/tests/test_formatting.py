@@ -79,7 +79,8 @@ class Phase5TemplateTests(TestCase):
             account=account,
         )
 
-        response = self.client.get(reverse("movement_list"))
+        # Sem parâmetros, a lista redireciona para o mês corrente (a7b9134).
+        response = self.client.get(reverse("movement_list"), follow=True)
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Pular para o conteúdo")

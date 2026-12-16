@@ -253,6 +253,24 @@ def dashboard_snapshot(user, year, month, as_of=None):
         row["current_balance"] = current_balances[row["account"].pk]
         row["previous_balance"] = previous_balances[row["account"].pk]
 
+    # Agrupamento por tipo de conta para a Visão do mês: um grupo por tipo
+    # presente entre as contas ativas, com subtotais anterior/atual/projetado.
+    # O consolidado continua sendo a soma de todos os grupos.
+    account_groups = []
+    for type_value, type_label in FinancialAccount.AccountType.choices:
+        rows = [row for row in projection["rows"] if row["account"].account_type == type_value]
+        if not rows:
+            continue
+        account_groups.append({
+            "account_type": type_value,
+            "label": type_label,
+            "rows": rows,
+            "count": len(rows),
+            "previous_balance": sum((row["previous_balance"] for row in rows), ZERO),
+            "current_balance": sum((row["current_balance"] for row in rows), ZERO),
+            "projected_balance": sum((row["balance"] for row in rows), ZERO),
+        })
+
     missing_settlement_movements = posted.filter(
         settlement_date__isnull=True,
     ).exclude(
@@ -286,6 +304,7 @@ def dashboard_snapshot(user, year, month, as_of=None):
         "refunds": refunds,
         "result": income - net_expenses,
         "account_rows": account_rows,
+        "account_groups": account_groups,
         "account_count": len(accounts),
         "consolidated_balance": consolidated_balance,
         "previous_balance": previous_balance,

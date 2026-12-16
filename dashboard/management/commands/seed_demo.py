@@ -105,7 +105,7 @@ class Command(BaseCommand):
             opening_balance=Decimal("1500.00"), opening_date=opening_date,
         )
         reserve = FinancialAccount.objects.create(
-            user=user, name="Reserva", account_type=FinancialAccount.AccountType.BANK,
+            user=user, name="Reserva", account_type=FinancialAccount.AccountType.INVESTMENT,
             opening_balance=Decimal("0.00"), opening_date=opening_date,
         )
         salary = Category.objects.create(user=user, name="Salário", kind=Category.Kind.INCOME)

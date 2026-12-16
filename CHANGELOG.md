@@ -1,5 +1,15 @@
 # Changelog
 
+## [Não publicado] — 2026-12-16 (Tipo de conta de aplicação e grupos na Visão do mês)
+
+### Adicionado
+
+- **Novo tipo de conta “Conta de aplicação”** (`investment`) no cadastro de contas, ao lado de conta corrente, dinheiro e cartão pré-pago. O tipo antigo “Conta bancária” passou a se chamar **“Conta corrente”** (o código interno `bank` não mudou; contas existentes são reclassificadas editando cada conta). Migração `0023` (só choices/rótulos).
+- **Visão do mês agrupada por tipo:** a lista “Contas e saldos” mostra um grupo por tipo presente (Conta corrente, Conta de aplicação, Dinheiro, Cartão pré-pago), cada um com subtotal de saldo anterior, atual e previsto; o consolidado do topo continua sendo a soma de todos os grupos. Serviço `dashboard_snapshot` expõe `account_groups` com os subtotais.
+- A demonstração (`seed_demo`) usa a conta “Reserva” como conta de aplicação.
+- Testes: `dashboard/tests/test_account_type_groups.py` (6).
+- Correção de teste pré-existente: `test_accessibility_markup_is_present` segue o redirect da lista de movimentações sem parâmetros para o mês corrente.
+
 ## [Não publicado] — 2026-12-14 (Usabilidade: menu enxuto e telas)
 
 ### Alterado

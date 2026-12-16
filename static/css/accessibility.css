@@ -776,6 +776,44 @@ tbody tr:hover {
   white-space: nowrap;
 }
 
+.account-group + .account-group {
+  margin-top: 22px;
+}
+
+.account-balance-list > .account-group:first-child .account-group-heading {
+  margin-top: 2px;
+}
+
+.account-group-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 18px 0 2px;
+}
+
+.account-group-heading h3 {
+  color: #393438;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  margin: 0;
+}
+
+.account-group-heading span {
+  color: #6f675c;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.account-group-subtotal {
+  background: #f8f3ec;
+  border: 1px solid #f0ece9;
+  border-radius: 9px;
+  margin-top: 6px;
+  padding: 10px 12px;
+}
+
 .login-footnote {
   color: rgba(244, 241, 236, 0.55);
 }

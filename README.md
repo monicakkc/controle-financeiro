@@ -10,7 +10,7 @@ A ideia é simples: em vez de espalhar planilhas, extratos e anotações, você 
 
 A tela inicial funciona como um resumo do seu momento financeiro:
 
-- **Saldo de cada conta** hoje e a previsão até o fim do mês.
+- **Saldo de cada conta** hoje e a previsão até o fim do mês, agrupado por tipo — conta corrente, conta de aplicação, dinheiro e cartão pré-pago — com o subtotal de cada grupo e o total consolidado.
 - **Aviso de saldo negativo**, quando as contas ou as previsões indicam que o dinheiro não vai cobrir os compromissos.
 - **Movimentações do mês** em um só painel.
 - **Pendências** em um cartão próprio: quantos itens estão vencidos ou vencendo e quanto falta pagar (com contador também no menu lateral).
@@ -46,7 +46,7 @@ Aluguel, salário e contas fixas cadastrados uma vez geram **movimentações pre
 
 ## Contas e categorias
 
-**Contas** representam onde o dinheiro está: conta corrente, poupança, carteira, investimento. Cada uma tem saldo próprio, e você pode ativá-las ou desativá-las conforme a fase da vida.
+**Contas** representam onde o dinheiro está, por tipo: **conta corrente**, **conta de aplicação**, dinheiro em espécie ou cartão pré-pago. Cada uma tem saldo próprio, e você pode ativá-las ou desativá-las conforme a fase da vida. Na Visão do mês, os saldos aparecem separados por tipo, com o subtotal de cada grupo.
 
 **Categorias** organizam os gastos e as receitas (moradia, mercado, transporte, saúde, lazer…). Elas alimentam o orçamento, os relatórios e as sugestões de classificação na importação de extratos.
 
