@@ -220,19 +220,20 @@ def dashboard_snapshot(user, year, month, as_of=None):
 
     income = _total(monthly.filter(movement_type=FinancialMovement.MovementType.INCOME))
     gross_expenses = _total(monthly.filter(movement_type=FinancialMovement.MovementType.EXPENSE))
-    gross_expenses += _total(CardTransaction.objects.filter(
+    card_expenses = _total(CardTransaction.objects.filter(
         user=user,
         status=CardTransaction.Status.CONFIRMED,
         purchase_date__gte=period_start,
         purchase_date__lt=period_end,
     ))
-    gross_expenses += _total(PrepaidCardEntry.objects.filter(
+    prepaid_expenses = _total(PrepaidCardEntry.objects.filter(
         user=user,
         entry_type=PrepaidCardEntry.EntryType.PURCHASE,
         status=PrepaidCardEntry.Status.CONFIRMED,
         event_date__gte=period_start,
         event_date__lt=period_end,
     ))
+    gross_expenses += card_expenses + prepaid_expenses
     refunds = _total(monthly.filter(movement_type=FinancialMovement.MovementType.REFUND))
     net_expenses = gross_expenses - refunds
 
@@ -271,6 +272,61 @@ def dashboard_snapshot(user, year, month, as_of=None):
             "projected_balance": sum((row["balance"] for row in rows), ZERO),
         })
 
+    # Separação do fluxo do mês por tipo de conta (linhas dos cards do topo).
+    # Receitas/despesas de movimentações vão pelo tipo da conta do lançamento
+    # (estornos reduzem a despesa do mesmo tipo); compras de cartão de crédito
+    # e consumo de pré-pago não têm conta bancária e formam o bucket "cards";
+    # movimentação sem conta fica em "no_account".
+    bucket_labels = {value: label for value, label in FinancialAccount.AccountType.choices}
+    bucket_labels["cards"] = "Cartões"
+    bucket_labels["no_account"] = "Sem conta"
+    bucket_order = [value for value, _label in FinancialAccount.AccountType.choices] + ["cards", "no_account"]
+    income_by_bucket = {bucket: ZERO for bucket in bucket_order}
+    expense_by_bucket = {bucket: ZERO for bucket in bucket_order}
+    flow_rows = (
+        monthly.filter(movement_type__in=(
+            FinancialMovement.MovementType.INCOME,
+            FinancialMovement.MovementType.EXPENSE,
+            FinancialMovement.MovementType.REFUND,
+        ))
+        .values("account__account_type", "movement_type")
+        .annotate(total=Sum("amount"))
+    )
+    for flow_row in flow_rows:
+        bucket = flow_row["account__account_type"] or "no_account"
+        if bucket not in income_by_bucket:
+            bucket = "no_account"
+        amount = flow_row["total"] or ZERO
+        if flow_row["movement_type"] == FinancialMovement.MovementType.INCOME:
+            income_by_bucket[bucket] += amount
+        elif flow_row["movement_type"] == FinancialMovement.MovementType.EXPENSE:
+            expense_by_bucket[bucket] += amount
+        else:  # REFUND reduz a despesa líquida do mesmo tipo de conta.
+            expense_by_bucket[bucket] -= amount
+    expense_by_bucket["cards"] += card_expenses + prepaid_expenses
+
+    def _flow_breakdown(amounts, visible_buckets=None):
+        rows = []
+        for bucket in bucket_order:
+            if visible_buckets is not None and bucket not in visible_buckets:
+                continue
+            amount = amounts.get(bucket, ZERO)
+            if visible_buckets is None and amount == ZERO:
+                continue
+            rows.append({"bucket": bucket, "label": bucket_labels[bucket], "amount": amount})
+        return rows
+
+    result_by_bucket = {
+        bucket: income_by_bucket[bucket] - expense_by_bucket[bucket] for bucket in bucket_order
+    }
+    result_visible = {
+        bucket for bucket in bucket_order
+        if income_by_bucket[bucket] != ZERO or expense_by_bucket[bucket] != ZERO
+    }
+    income_breakdown = _flow_breakdown(income_by_bucket)
+    expenses_breakdown = _flow_breakdown(expense_by_bucket)
+    result_breakdown = _flow_breakdown(result_by_bucket, result_visible)
+
     missing_settlement_movements = posted.filter(
         settlement_date__isnull=True,
     ).exclude(
@@ -300,9 +356,12 @@ def dashboard_snapshot(user, year, month, as_of=None):
         "months": [(number, label.title()) for number, label in enumerate(month_labels, start=1)],
         "years": range(2025, max(as_of.year + 2, year + 1)),
         "income": income,
+        "income_breakdown": income_breakdown,
         "expenses": net_expenses,
+        "expenses_breakdown": expenses_breakdown,
         "refunds": refunds,
         "result": income - net_expenses,
+        "result_breakdown": result_breakdown,
         "account_rows": account_rows,
         "account_groups": account_groups,
         "account_count": len(accounts),

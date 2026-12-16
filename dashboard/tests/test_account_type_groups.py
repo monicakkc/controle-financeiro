@@ -6,7 +6,13 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
 
-from dashboard.models import FinancialAccount, FinancialMovement
+from dashboard.models import (
+    CardTransaction,
+    Category,
+    FinancialAccount,
+    FinancialMovement,
+    PaymentCard,
+)
 from dashboard.services import dashboard_snapshot
 
 
@@ -50,6 +56,33 @@ class AccountTypeGroupsBase(TestCase):
                        FinancialMovement.MovementType.TRANSFER, self.corrente,
                        date(2026, 3, 10), status=confirmed,
                        settlement_date=date(2026, 3, 10), destination_account=self.aplicacao)
+        # Fluxo de março por tipo de conta (para os cards do topo).
+        self._movement("Rendimentos QA", "300.00", FinancialMovement.MovementType.INCOME,
+                       self.aplicacao, date(2026, 3, 5), status=confirmed,
+                       settlement_date=date(2026, 3, 5))
+        self._movement("Mercado QA", "80.00", FinancialMovement.MovementType.EXPENSE,
+                       self.corrente, date(2026, 3, 6), status=confirmed,
+                       settlement_date=date(2026, 3, 6))
+        self._movement("Taxa da aplicação QA", "25.00", FinancialMovement.MovementType.EXPENSE,
+                       self.aplicacao, date(2026, 3, 7), status=confirmed,
+                       settlement_date=date(2026, 3, 7))
+        self._movement("Reembolso QA", "10.00", FinancialMovement.MovementType.REFUND,
+                       self.corrente, date(2026, 3, 8), status=confirmed,
+                       settlement_date=date(2026, 3, 8))
+        expense_category = Category.objects.create(
+            user=self.user, name="Despesa QA", kind=Category.Kind.EXPENSE
+        )
+        card = PaymentCard.objects.create(
+            user=self.user, name="Cartão QA fluxo", card_type=PaymentCard.CardType.CREDIT,
+            credit_limit=Decimal("2000.00"), closing_day=20, due_day=26,
+            paying_account=self.corrente,
+        )
+        CardTransaction.objects.create(
+            user=self.user, card=card, category=expense_category,
+            description="Compra QA fluxo", amount=Decimal("60.00"),
+            purchase_date=date(2026, 3, 9), installment_number=1, installment_count=1,
+            status=CardTransaction.Status.CONFIRMED,
+        )
         # Despesa prevista ainda em março entra só no projetado, não no atual.
         self._movement("Internet prevista QA", "20.00", FinancialMovement.MovementType.EXPENSE,
                        self.corrente, date(2026, 3, 20),
@@ -113,13 +146,16 @@ class DashboardAccountGroupsTests(AccountTypeGroupsBase):
         corrente = by_type["bank"]
         self.assertEqual(corrente["count"], 1)
         self.assertEqual(corrente["previous_balance"], Decimal("1150.00"))
-        self.assertEqual(corrente["current_balance"], Decimal("1050.00"))
-        self.assertEqual(corrente["projected_balance"], Decimal("1030.00"))
+        # 1150 - 100 (transferência) - 80 (mercado) + 10 (reembolso) = 980.
+        self.assertEqual(corrente["current_balance"], Decimal("980.00"))
+        # Projetado: 980 - 20 (internet prevista) - 60 (fatura projetada com
+        # vencimento 26/03, paga pela conta corrente).
+        self.assertEqual(corrente["projected_balance"], Decimal("900.00"))
 
         aplicacao = by_type["investment"]
         self.assertEqual(aplicacao["previous_balance"], Decimal("500.00"))
-        self.assertEqual(aplicacao["current_balance"], Decimal("600.00"))
-        self.assertEqual(aplicacao["projected_balance"], Decimal("600.00"))
+        self.assertEqual(aplicacao["current_balance"], Decimal("875.00"))
+        self.assertEqual(aplicacao["projected_balance"], Decimal("875.00"))
 
         dinheiro = by_type["cash"]
         self.assertEqual(dinheiro["current_balance"], Decimal("100.00"))
@@ -127,12 +163,48 @@ class DashboardAccountGroupsTests(AccountTypeGroupsBase):
         # O consolidado continua sendo a soma dos grupos (a transferência
         # corrente→aplicação é neutra no total).
         self.assertEqual(snapshot["previous_balance"], Decimal("1750.00"))
-        self.assertEqual(snapshot["consolidated_balance"], Decimal("1750.00"))
-        self.assertEqual(snapshot["projected_consolidated_balance"], Decimal("1730.00"))
+        self.assertEqual(snapshot["consolidated_balance"], Decimal("1955.00"))
+        self.assertEqual(snapshot["projected_consolidated_balance"], Decimal("1875.00"))
         self.assertEqual(
             sum((g["projected_balance"] for g in groups), Decimal("0.00")),
             snapshot["projected_consolidated_balance"],
         )
+
+        # Fluxo do mês separado por tipo de conta nos cards do topo.
+        self.assertEqual(snapshot["income"], Decimal("300.00"))
+        self.assertEqual(snapshot["expenses"], Decimal("155.00"))
+        self.assertEqual(snapshot["result"], Decimal("145.00"))
+        self.assertEqual(
+            [(b["bucket"], b["amount"]) for b in snapshot["income_breakdown"]],
+            [("investment", Decimal("300.00"))],
+        )
+        self.assertEqual(
+            [(b["bucket"], b["amount"]) for b in snapshot["expenses_breakdown"]],
+            [
+                ("bank", Decimal("70.00")),  # 80 de despesa - 10 de reembolso
+                ("investment", Decimal("25.00")),
+                ("cards", Decimal("60.00")),
+            ],
+        )
+        self.assertEqual(snapshot["expenses_breakdown"][-1]["label"], "Cartões")
+        self.assertEqual(
+            [(b["bucket"], b["amount"]) for b in snapshot["result_breakdown"]],
+            [
+                ("bank", Decimal("-70.00")),
+                ("investment", Decimal("275.00")),
+                ("cards", Decimal("-60.00")),
+            ],
+        )
+        # Cada separação soma o total do respectivo card.
+        for breakdown_key, total_key in (
+            ("income_breakdown", "income"),
+            ("expenses_breakdown", "expenses"),
+            ("result_breakdown", "result"),
+        ):
+            self.assertEqual(
+                sum((b["amount"] for b in snapshot[breakdown_key]), Decimal("0.00")),
+                snapshot[total_key],
+            )
 
     def test_dashboard_page_renders_groups_and_subtotals(self):
         response = self.client.get(f"{reverse('dashboard')}?mes=3&ano=2026")
@@ -145,6 +217,14 @@ class DashboardAccountGroupsTests(AccountTypeGroupsBase):
         self.assertEqual([g["label"] for g in groups][0], "Conta corrente")
         content = response.content.decode()
         self.assertLess(content.index("Conta corrente"), content.index("Conta de aplicação"))
+        # Cards do topo: separação por tipo dentro de cada card.
+        self.assertContains(response, "card-breakdown")
+        self.assertEqual(response.context["income_breakdown"][0]["amount"], Decimal("300.00"))
+        self.assertEqual(
+            [b["bucket"] for b in response.context["expenses_breakdown"]],
+            ["bank", "investment", "cards"],
+        )
+        self.assertContains(response, "R$ 275,00")
 
     def test_only_present_types_form_groups_and_users_are_isolated(self):
         other = get_user_model().objects.create_user(username="tipos-outro", password="qa-test-password")

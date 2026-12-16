@@ -10,7 +10,7 @@ A ideia é simples: em vez de espalhar planilhas, extratos e anotações, você 
 
 A tela inicial funciona como um resumo do seu momento financeiro:
 
-- **Saldo de cada conta** hoje e a previsão até o fim do mês, agrupado por tipo — conta corrente, conta de aplicação, dinheiro e cartão pré-pago — com o subtotal de cada grupo e o total consolidado.
+- **Saldo de cada conta** hoje e a previsão até o fim do mês, agrupado por tipo — conta corrente, conta de aplicação, dinheiro e cartão pré-pago — com o subtotal de cada grupo e o total consolidado. Os cards do topo (saldo anterior, atual, projetado, receitas, despesas e resultado) também mostram a separação por tipo em linhas dentro do card, com as compras de cartão na linha “Cartões”.
 - **Aviso de saldo negativo**, quando as contas ou as previsões indicam que o dinheiro não vai cobrir os compromissos.
 - **Movimentações do mês** em um só painel.
 - **Pendências** em um cartão próprio: quantos itens estão vencidos ou vencendo e quanto falta pagar (com contador também no menu lateral).
