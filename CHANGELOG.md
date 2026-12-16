@@ -21,6 +21,7 @@
 - Suíte completa na VM: **179 testes OK**. Smoke com usuário temporário (conta corrente + conta de aplicação + transferência entre elas): Visão do mês exibiu os grupos na ordem certa, com subtotais e valores conferidos; usuário temporário apagado ao final.
 - Chave SSH temporária de deploy revogada ao final.
 - Segundo deploy do dia (`c116b77`, cards do topo separados por tipo): backup pré-deploy `finapp-mysql-20261216T180656Z.sql.gz.age` + snapshot `/root/finapp-pre-deploy2-20261216.tar.gz`; suíte completa na VM: **179 testes OK**; smoke com usuário temporário conferiu as separações por tipo nos cards do topo (receitas/despesas/resultado e saldos, com a linha “Cartões”); usuário temporário apagado ao final e chave SSH temporária revogada.
+- Terceiro deploy do dia (`a298049`, topo refeito em seções de cards por tipo, sem somar): backup pré-deploy `finapp-mysql-20261216T184558Z.sql.gz.age` + snapshot `/root/finapp-pre-deploy3-20261216.tar.gz`; suíte completa na VM: **179 testes OK**; smoke com usuário temporário conferiu as seções Conta corrente / Conta de aplicação / Cartões no topo e a ausência de total consolidado; usuário temporário apagado ao final e chave SSH temporária revogada.
 
 ## [Não publicado] — 2026-12-14 (Usabilidade: menu enxuto e telas)
 
