@@ -716,6 +716,66 @@ tbody tr:hover {
   outline-offset: 1px;
 }
 
+.account-balance-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.account-balance-info > strong {
+  color: #393438;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.account-balance-row .account-balance-values {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  color: #6f675c;
+  font-size: 12px;
+}
+
+.account-balance-row .account-balance-values > span {
+  display: inline-flex;
+  gap: 5px;
+  align-items: baseline;
+  white-space: nowrap;
+}
+
+.account-balance-values b {
+  color: #393438;
+  font-weight: 600;
+}
+
+.account-balance-values .account-balance-type {
+  opacity: 0.8;
+}
+
+.account-balance-projected {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  text-align: right;
+  flex-shrink: 0;
+}
+
+.account-balance-projected small {
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
+  color: #6f675c;
+  white-space: nowrap;
+}
+
+.account-balance-projected strong {
+  color: #393438;
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
 .login-footnote {
   color: rgba(244, 241, 236, 0.55);
 }
