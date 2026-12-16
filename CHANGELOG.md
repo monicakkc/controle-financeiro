@@ -20,6 +20,7 @@
 - Backup pré-deploy `finapp-mysql-20261216T170959Z.sql.gz.age` + snapshot `/root/finapp-pre-deploy-20261216.tar.gz`; deploy do commit `560a9c4` via tarball SSH; migração `0023` aplicada na subida do container.
 - Suíte completa na VM: **179 testes OK**. Smoke com usuário temporário (conta corrente + conta de aplicação + transferência entre elas): Visão do mês exibiu os grupos na ordem certa, com subtotais e valores conferidos; usuário temporário apagado ao final.
 - Chave SSH temporária de deploy revogada ao final.
+- Segundo deploy do dia (`c116b77`, cards do topo separados por tipo): backup pré-deploy `finapp-mysql-20261216T180656Z.sql.gz.age` + snapshot `/root/finapp-pre-deploy2-20261216.tar.gz`; suíte completa na VM: **179 testes OK**; smoke com usuário temporário conferiu as separações por tipo nos cards do topo (receitas/despesas/resultado e saldos, com a linha “Cartões”); usuário temporário apagado ao final e chave SSH temporária revogada.
 
 ## [Não publicado] — 2026-12-14 (Usabilidade: menu enxuto e telas)
 
