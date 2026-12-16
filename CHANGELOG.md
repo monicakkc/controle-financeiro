@@ -10,6 +10,16 @@
 - Testes: `dashboard/tests/test_account_type_groups.py` (6).
 - Correção de teste pré-existente: `test_accessibility_markup_is_present` segue o redirect da lista de movimentações sem parâmetros para o mês corrente.
 
+### Corrigido
+
+- **Proxy no compose:** o serviço `proxy` passou a buildar a imagem customizada (`Dockerfile.caddy`, com o plugin DuckDNS) e a receber `DUCKDNS_TOKEN` do `.env`. Antes, a imagem customizada era montada manualmente na VM e um `docker compose up` que recriasse o proxy com a imagem stock `caddy:2-alpine` derrubava o HTTPS (módulo `dns.providers.duckdns` não registrado / token ausente) — foi o que aconteceu no deploy desta rodada e foi corrigido na própria VM. `.env.example` documenta a variável.
+
+### Validação na VM (2026-12-16)
+
+- Backup pré-deploy `finapp-mysql-20261216T170959Z.sql.gz.age` + snapshot `/root/finapp-pre-deploy-20261216.tar.gz`; deploy do commit `560a9c4` via tarball SSH; migração `0023` aplicada na subida do container.
+- Suíte completa na VM: **179 testes OK**. Smoke com usuário temporário (conta corrente + conta de aplicação + transferência entre elas): Visão do mês exibiu os grupos na ordem certa, com subtotais e valores conferidos; usuário temporário apagado ao final.
+- Chave SSH temporária de deploy revogada ao final.
+
 ## [Não publicado] — 2026-12-14 (Usabilidade: menu enxuto e telas)
 
 ### Alterado

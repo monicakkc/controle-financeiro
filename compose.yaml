@@ -30,10 +30,14 @@ services:
     command: sh -c "python manage.py createcachetable && python manage.py migrate --noinput && python manage.py collectstatic --noinput && gunicorn finapp.wsgi:application --bind 0.0.0.0:8000 --workers 2"
 
   proxy:
-    image: caddy:2-alpine
+    build:
+      context: .
+      dockerfile: Dockerfile.caddy
+    image: finapp-proxy:duckdns
     restart: unless-stopped
     environment:
       APP_BIND_IP: ${APP_BIND_IP:?Configure APP_BIND_IP no .env}
+      DUCKDNS_TOKEN: ${DUCKDNS_TOKEN:?Configure DUCKDNS_TOKEN no .env}
     ports:
       - "${APP_BIND_IP}:80:80"
       - "${APP_BIND_IP}:443:443"
