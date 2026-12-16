@@ -728,6 +728,18 @@ class PreviousBalanceTests(QACorrecoesBase):
         self.assertEqual(snapshot["previous_as_of"], date(2025, 12, 31))
         self.assertEqual(snapshot["previous_balance"], Decimal("0.00"))
 
+    def test_budget_snapshot_previous_and_planned_balance(self):
+        MonthlyBudget.objects.create(
+            user=self.user, category=self.income_category, year=2026, month=2, amount=Decimal("300.00")
+        )
+        MonthlyBudget.objects.create(
+            user=self.user, category=self.expense_category, year=2026, month=2, amount=Decimal("120.00")
+        )
+        snapshot = monthly_budget_snapshot(self.user, 2026, 2, as_of=date(2026, 12, 15))
+        self.assertEqual(snapshot["previous_as_of"], date(2026, 1, 31))
+        self.assertEqual(snapshot["previous_balance"], Decimal("700.00"))
+        self.assertEqual(snapshot["planned_balance"], Decimal("880.00"))
+
     def test_movement_list_previous_balance_before_period(self):
         response = self.client.get(f"{reverse('movement_list')}?de=2026-03-01&ate=2026-03-31")
         self.assertEqual(response.status_code, 200)

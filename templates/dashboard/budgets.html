@@ -18,6 +18,8 @@
       <article class="summary-card"><div class="card-heading"><span>Receitas realizadas</span><span class="card-symbol green">✓</span></div><strong>R$ {{ actual_income|brl }}</strong><span class="card-foot">Por competência</span></article>
       <article class="summary-card"><div class="card-heading"><span>Despesas planejadas</span><span class="card-symbol burgundy">↘</span></div><strong>R$ {{ planned_expenses|brl }}</strong><span class="card-foot">Nas categorias com plano</span></article>
       <article class="summary-card"><div class="card-heading"><span>Despesas realizadas</span><span class="card-symbol burgundy">✓</span></div><strong>R$ {{ actual_expenses|brl }}</strong><span class="card-foot">Estornos deduzidos</span></article>
+      <article class="summary-card"><div class="card-heading"><span>Saldo anterior</span><span class="card-symbol navy">▤</span></div><strong{% if previous_balance < 0 %} class="negative-value"{% endif %}>R$ {{ previous_balance|brl }}</strong><span class="card-foot">Em {{ previous_as_of|date:"d/m/Y" }} · todas as contas</span></article>
+      <article class="summary-card"><div class="card-heading"><span>Saldo previsto</span><span class="card-symbol honey">↗</span></div><strong{% if planned_balance < 0 %} class="negative-value"{% endif %}>R$ {{ planned_balance|brl }}</strong><span class="card-foot">Anterior + receitas − despesas planejadas</span></article>
     </section>
 
     <section class="panel table-panel budget-table-panel">

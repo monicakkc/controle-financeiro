@@ -557,6 +557,11 @@ def monthly_budget_snapshot(user, year, month, as_of=None):
             ),
         })
 
+    previous_as_of = start - timedelta(days=1)
+    budget_accounts = list(FinancialAccount.objects.filter(user=user, is_active=True))
+    previous_balance = sum(balances_before(user, start, budget_accounts).values(), ZERO)
+    planned_balance = previous_balance + planned_income - planned_expenses
+
     return {
         "rows": rows,
         "period_year": year,
@@ -574,6 +579,9 @@ def monthly_budget_snapshot(user, year, month, as_of=None):
         "planned_expenses": planned_expenses,
         "actual_expenses": actual_expenses,
         "expense_difference": planned_expenses - actual_expenses,
+        "previous_balance": previous_balance,
+        "previous_as_of": previous_as_of,
+        "planned_balance": planned_balance,
         "period_open": (year, month) >= (as_of.year, as_of.month),
         "as_of": as_of,
     }
