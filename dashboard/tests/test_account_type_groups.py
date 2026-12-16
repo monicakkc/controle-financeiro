@@ -239,6 +239,11 @@ class DashboardAccountGroupsTests(AccountTypeGroupsBase):
         self.assertEqual(response.context["account_groups"][1]["result"], Decimal("275.00"))
         self.assertEqual(response.context["cards_flow"]["expenses"], Decimal("60.00"))
         self.assertContains(response, "R$ 275,00")
+        # Pendências entra na grade dos Cartões (uma única vez, ao lado
+        # de Despesas/Resultado de cartões, antes do painel de lançamento).
+        self.assertContains(response, "Ver pendências", count=1)
+        self.assertLess(content.index('aria-label="Cartões"'), content.index("Ver pendências"))
+        self.assertLess(content.index("Ver pendências"), content.index("Lançar por texto"))
 
     def test_only_present_types_form_groups_and_users_are_isolated(self):
         other = get_user_model().objects.create_user(username="tipos-outro", password="qa-test-password")

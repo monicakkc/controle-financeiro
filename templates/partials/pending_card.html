@@ -1,0 +1,2 @@
+{% load formatting %}
+<article class="summary-card"><div class="card-heading"><span>Pendências</span><span class="card-symbol burgundy">⚑</span></div><strong>{{ pending_count }} {% if pending_count == 1 %}item{% else %}itens{% endif %}</strong><span class="card-foot">Vencidas: R$ {{ pending_overdue_total|brl }} · <a class="text-link" href="{% url 'pending_obligations' %}">Ver pendências</a></span></article>
