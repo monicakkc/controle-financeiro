@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load static %}
 {% block title %}Lançar por texto · Organização Financeira{% endblock %}
 {% block body %}
 <div class="app-shell">
@@ -33,6 +34,8 @@
         <form method="post" novalidate>{% csrf_token %}{% include "partials/form_errors.html" with form=text_form %}
           <div class="form-field full-width"><label for="{{ text_form.text.id_for_label }}">{{ text_form.text.label }}</label>{{ text_form.text }}{% if text_form.text.help_text %}<small>{{ text_form.text.help_text }}</small>{% endif %}{% for error in text_form.text.errors %}<span class="field-error">{{ error }}</span>{% endfor %}</div>
           {% if examples %}<div class="conversation-examples"><span>Exemplos:</span>{% for example in examples %}<button type="button" class="secondary-button example-pick" data-text="{{ example }}">{{ example }}</button>{% endfor %}</div>{% endif %}
+          <div class="ai-capture-actions"><div class="voice-controls"><button class="secondary-button voice-button" id="voice-toggle" type="button" disabled aria-label="Ditar" title="Ditar">🎙</button><button class="secondary-button" id="voice-install" type="button" hidden>Baixar pacote pt-BR</button></div></div>
+          <p class="voice-status" id="voice-status" role="status" aria-live="polite">Toque no microfone e permita o acesso ao microfone deste dispositivo.</p>
           <div class="data-warning"><strong>O que esta versão entende</strong><span>Receitas e despesas; transferências entre contas próprias; compras em cartão de crédito, inclusive parceladas. Pagamentos de fatura continuam na tela Cartões. Sempre revise a prévia.</span></div>
           <div class="form-actions"><a class="secondary-link" href="{% url 'movement_list' %}">Voltar</a><button class="primary-button" type="submit">Gerar prévia</button></div>
         </form>
@@ -64,6 +67,7 @@
         });
       });
     </script>
+    <script src="{% static 'js/conversation_voice.js' %}?v=20261217" defer></script>
   </main>
 </div>
 {% endblock %}

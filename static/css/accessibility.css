@@ -869,6 +869,15 @@ tbody tr:hover {
   margin-top: 10px;
 }
 
+/* Botão de microfone (ditado) */
+.voice-button {
+  font-size: 18px;
+  line-height: 1;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 10px;
+}
+
 .login-footnote {
   color: rgba(244, 241, 236, 0.55);
 }

@@ -1,7 +1,9 @@
 """Lançar por texto (Fases A+B+C): cartão, linguagem flexível e prévia guiada."""
 from datetime import date, timedelta
 from decimal import Decimal
+from pathlib import Path
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
@@ -224,3 +226,26 @@ class GuidedPreviewTests(ConversationParserBase):
         rule = CsvImportCategoryRule.objects.get(user=self.user, kind=Category.Kind.EXPENSE)
         self.assertEqual(rule.category, self.alimentacao)
         self.assertIn("mercado", rule.description_key)
+
+
+class VoiceButtonTests(TestCase):
+    """Botão de microfone: permissão pedida no clique, sem texto 'Ditar'."""
+
+    def test_permission_flow_and_icon_button(self):
+        js_path = Path(settings.BASE_DIR) / "static" / "js" / "conversation_voice.js"
+        js = js_path.read_text(encoding="utf-8")
+        self.assertIn("getUserMedia({ audio: true })", js)
+        self.assertIn("webkitSpeechRecognition", js)
+        self.assertIn("toque no botão do microfone de novo", js)
+        self.assertNotIn('"🎙 Ditar"', js)
+        self.assertIn('dictateButton.textContent = "🎙"', js)
+
+        button_markup = (
+            'class="secondary-button voice-button" id="voice-toggle" type="button" '
+            'disabled aria-label="Ditar" title="Ditar">🎙</button>'
+        )
+        for template_name in ("dashboard/home.html", "dashboard/conversation_entry.html"):
+            template_path = Path(settings.BASE_DIR) / "templates" / template_name
+            content = template_path.read_text(encoding="utf-8")
+            self.assertIn(button_markup, content, template_name)
+            self.assertIn("conversation_voice.js", content, template_name)

@@ -4,7 +4,7 @@
 
 O atalho **Lançar por texto** fica no topo da Visão do mês. Ele aceita receitas e despesas, transferências entre contas próprias e compras no cartão de crédito, por texto ou voz. As regras de interpretação rodam na aplicação local; não há chamada a uma API externa de IA. O sistema abre uma prévia editável; somente o botão **Confirmar e salvar** grava os dados.
 
-O ditado usa o reconhecimento local do navegador em português (`pt-BR`) quando disponível. O aplicativo exige `processLocally`; não usa reconhecimento online como alternativa. Se necessário, a pessoa pode solicitar pelo botão a instalação do pacote de idioma no próprio navegador. O navegador pode pedir permissão para acessar o microfone. Quando o dispositivo não oferece reconhecimento local em português, o ditado fica desativado e o lançamento por texto continua disponível.
+O ditado é acionado pelo **botão de microfone** (ícone, no painel da Visão do mês — que fica no começo da página — e na página do lançamento). Ao tocar, o navegador pede autorização para o microfone do dispositivo (`getUserMedia`); negando, a tela explica como liberar nas configurações do site. Com permissão, o reconhecimento de voz em português (`pt-BR`) do navegador transcreve para o campo de texto. Se o navegador oferecer o pacote local pt-BR (`processLocally`), a transcrição acontece no próprio dispositivo e um botão opcional baixa esse pacote; sem o pacote local, usa o reconhecimento padrão do navegador (que pode usar o serviço online do próprio navegador — a tela avisa). Sem reconhecimento de voz no navegador, o botão fica desabilitado com explicação e o texto continua disponível. Nada é enviado ao servidor da aplicação antes da prévia confirmada.
 
 Exemplos aceitos:
 
