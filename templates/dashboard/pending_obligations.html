@@ -17,9 +17,9 @@
     </form>
 
     <section class="summary-grid budget-summary" aria-label="Resumo das pendências">
-      <article class="summary-card"><div class="card-heading"><span>Vencidas</span><span class="card-symbol burgundy">⚑</span></div><strong>{{ result.overdue_count }}</strong><span class="card-foot">A pagar vencido: R$ {{ result.overdue_total|brl }}</span></article>
+      <article class="summary-card"><div class="card-heading"><span>Vencidas</span><span class="card-symbol burgundy">⚑</span></div><strong>{{ result.overdue_count }}</strong><span class="card-foot">A pagar vencido: <span class="expense-value">R$ {{ result.overdue_total|brl }}</span></span></article>
       <article class="summary-card"><div class="card-heading"><span>Vencem em até 7 dias</span><span class="card-symbol honey">◷</span></div><strong>{{ result.due_7_count }}</strong><span class="card-foot">Itens com vencimento próximo</span></article>
-      <article class="summary-card"><div class="card-heading"><span>A pagar no período</span><span class="card-symbol burgundy">−</span></div><strong>R$ {{ result.payable_total|brl }}</strong><span class="card-foot">Despesas, faturas, dívidas e aportes</span></article>
+      <article class="summary-card"><div class="card-heading"><span>A pagar no período</span><span class="card-symbol burgundy">−</span></div><strong class="expense-value">R$ {{ result.payable_total|brl }}</strong><span class="card-foot">Despesas, faturas, dívidas e aportes</span></article>
       <article class="summary-card"><div class="card-heading"><span>A receber no período</span><span class="card-symbol green">＋</span></div><strong>R$ {{ result.receivable_total|brl }}</strong><span class="card-foot">Receitas previstas ou pendentes</span></article>
     </section>
 

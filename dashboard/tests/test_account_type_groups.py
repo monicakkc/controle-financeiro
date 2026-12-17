@@ -242,6 +242,8 @@ class DashboardAccountGroupsTests(AccountTypeGroupsBase):
         # Pendências entra na grade dos Cartões (uma única vez, ao lado
         # de Despesas/Resultado de cartões, antes do painel de lançamento).
         self.assertContains(response, "Ver pendências", count=1)
+        # Despesas (realizadas e de cartões) aparecem em vinho.
+        self.assertContains(response, 'class="expense-value">R$ 60,00</strong>')
         self.assertLess(content.index('aria-label="Cartões"'), content.index("Ver pendências"))
         self.assertLess(content.index("Ver pendências"), content.index("Lançar por texto"))
 

@@ -2795,6 +2795,7 @@ def csv_import_report(request, batch_id):
                 "date": row["date"],
                 "description": row["description"],
                 "amount": row["amount"],
+                "movement_type": row["movement_type"],
                 "category": outcome.get("category") or (row["category"].name if row.get("category") else "Sem categoria"),
                 "outcome": outcome.get("outcome", ""),
                 "reason": outcome.get("reason", ""),

@@ -353,7 +353,7 @@ tr.has-pending td {
 }
 
 .amount-out {
-  color: #8a3547;
+  color: var(--wine);
 }
 
 .login-links {
@@ -1114,14 +1114,22 @@ details.collapsible-panel[open] > .collapsible-heading::after {
   }
 }
 
-/* Valores negativos sempre em vermelho */
+/* Valores negativos e valores de despesa sempre em vinho */
 .negative-value,
+.expense-value,
 strong.negative-value,
+strong.expense-value,
 .summary-card strong.negative-value,
+.summary-card strong.expense-value,
 td.negative-value,
+td.expense-value,
 small.negative-value,
+small.expense-value,
+b.negative-value,
+b.expense-value,
+span.expense-value,
 .month-result strong.negative {
-  color: #b02a30;
+  color: var(--wine);
 }
 
 /* Alvos de toque dos links-botão com a mesma altura dos botões */

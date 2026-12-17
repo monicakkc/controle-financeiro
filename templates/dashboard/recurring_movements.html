@@ -23,7 +23,7 @@
       <tr>
         <td class="table-primary">{{ row.rule.description }}{% if row.rule.note %}<br><small>{{ row.rule.note }}</small>{% endif %}</td>
         <td>{{ row.rule.get_movement_type_display }}</td>
-        <td class="numeric">R$ {{ row.rule.amount|brl }}</td>
+        <td class="numeric{% if row.rule.movement_type == 'expense' %} expense-value{% endif %}">R$ {{ row.rule.amount|brl }}</td>
         <td>Dia {{ row.rule.day_of_month }}</td>
         <td>{% if row.rule.movement_type == 'transfer' %}{{ row.rule.account.name }} → {{ row.rule.destination_account.name }}{% else %}{{ row.rule.account.name }}{% endif %}</td>
         <td>{{ row.rule.category.name|default:"—" }}</td>

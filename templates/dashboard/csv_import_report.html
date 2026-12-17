@@ -22,7 +22,7 @@
         <td>{{ row.date|date:"d/m/Y"|default:"—" }}</td>
         <td class="table-primary">{{ row.description }}</td>
         <td>{{ row.category|default:"—" }}</td>
-        <td class="numeric">{% if row.amount != None %}R$ {{ row.amount|brl }}{% else %}—{% endif %}</td>
+        <td class="numeric{% if row.movement_type == 'expense' %} expense-value{% endif %}">{% if row.amount != None %}R$ {{ row.amount|brl }}{% else %}—{% endif %}</td>
         <td><span class="status-pill {% if row.outcome == 'importada' %}status-confirmed{% else %}status-cancelled{% endif %}">{{ row.outcome }}</span></td>
         <td>{{ row.reason|default:"—" }}</td>
       </tr>

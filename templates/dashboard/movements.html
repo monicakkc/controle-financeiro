@@ -28,7 +28,7 @@
       <article class="summary-card"><div class="card-heading"><span>Saldo anterior</span><span class="card-symbol navy">▤</span></div><strong{% if previous_balance < 0 %} class="negative-value"{% endif %}>R$ {{ previous_balance|brl }}</strong><span class="card-foot">{% if previous_as_of %}Em {{ previous_as_of|date:"d/m/Y" }} · antes do período{% else %}Nenhum movimento anterior{% endif %}</span></article>
       <article class="summary-card"><div class="card-heading"><span>Resultados</span><span class="card-symbol burgundy">↕</span></div><strong>{{ result_count }}</strong><span class="card-foot">movimentações no filtro</span></article>
       <article class="summary-card"><div class="card-heading"><span>Entradas</span><span class="card-symbol green">＋</span></div><strong>R$ {{ result_entries|brl }}</strong><span class="card-foot">Receitas e estornos</span></article>
-      <article class="summary-card"><div class="card-heading"><span>Saídas</span><span class="card-symbol honey">−</span></div><strong>R$ {{ result_expenses|brl }}</strong><span class="card-foot">Despesas</span></article>
+      <article class="summary-card"><div class="card-heading"><span>Saídas</span><span class="card-symbol honey">−</span></div><strong class="expense-value">R$ {{ result_expenses|brl }}</strong><span class="card-foot">Despesas</span></article>
       <article class="summary-card"><div class="card-heading"><span>Transferências</span><span class="card-symbol burgundy">⇄</span></div><strong>R$ {{ result_transfers|brl }}</strong><span class="card-foot">Entre contas próprias</span></article>
     </section>
 
@@ -42,7 +42,7 @@
         <td>{{ movement.get_movement_type_display }}</td>
         <td>{% if movement.movement_type == "transfer" %}{{ movement.account.name }} → {{ movement.destination_account.name }}{% elif movement.account %}{{ movement.account.name }}{% else %}—{% endif %}</td>
         <td><span class="status-pill status-{{ movement.status }}">{{ movement.get_status_display }}</span></td>
-        <td class="numeric">R$ {{ movement.amount|brl }}</td>
+        <td class="numeric{% if movement.movement_type == 'expense' and movement.status != 'cancelled' %} expense-value{% endif %}">R$ {{ movement.amount|brl }}</td>
         <td>
           <div class="row-actions">
             <a href="{% url 'movement_history' movement.id %}" class="icon-btn" aria-label="Histórico" title="Histórico">◷</a>
