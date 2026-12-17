@@ -826,6 +826,49 @@ tbody tr:hover {
   margin: 0 0 10px;
 }
 
+/* Lançar por texto: exemplos clicáveis e correção rápida na prévia */
+.conversation-examples {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.conversation-examples > span {
+  color: #6f675c;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.quick-fix-panel {
+  margin-bottom: 14px;
+}
+
+.quick-fix-row {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.quick-fix-row > span {
+  color: #554e54;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.quick-pick[aria-pressed="true"] {
+  background: var(--wine);
+  border-color: var(--wine);
+  color: #fff;
+}
+
+.quick-convert {
+  margin-top: 10px;
+}
+
 .login-footnote {
   color: rgba(244, 241, 236, 0.55);
 }

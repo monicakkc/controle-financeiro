@@ -9,18 +9,26 @@ O ditado usa o reconhecimento local do navegador em português (`pt-BR`) quando 
 Exemplos aceitos:
 
 - `Paguei R$ 84,90 no mercado hoje na conta Santander`
+- `Paguei R$ 84,90 no mercado hoje no cartão Nubank` (qualquer verbo de despesa com “cartão”/“crédito” vira compra no cartão)
+- `Gastei R$ 200 no crédito Itaú ontem`
+- `Parcelei R$ 900 em 10x no cartão Itaú hoje`
 - `Recebi R$ 5.200,00 de salário ontem na conta Itaú`
+- `Caiu meu salário de R$ 5.200 hoje na Santander` (nome parcial da conta)
 - `Vou pagar R$ 1.200,00 de IPVA em 15/01/2027`
+- `Pagar aluguel de R$ 1800 dia 20 na conta Santander` (infinitivo sem “vou” com dia futuro)
+- `Vou pagar o aluguel dia 15 de janeiro`
 - `Vou receber R$ 5.200,00 de salário em 05/01/2027`
 - `Transferi R$ 200,00 da conta Santander para a conta Nubank hoje`
 - `Comprei R$ 300,00 em 3x no cartão Nubank na categoria Eletrônicos`
 - `Vou comprar R$ 89,90 no cartão Nubank em 15/01/2027 na categoria Alimentação`
+- `Comprei por oitenta e quatro reais e noventa centavos no mercado hoje na conta Santander`
+- `Paguei R$ 1200.00 no mercado hoje na conta Santander` (ponto decimal também é aceito)
 
-Se conta, cartão ou categoria não for reconhecido pelo nome cadastrado, o campo fica para seleção manual na prévia. Transferências exigem conta de origem e destino diferentes e não viram receita nem despesa. Compras de cartão usam o fluxo oficial de compra parcelada: criam parcelas, dívidas derivadas e previsões nas faturas sem lançar uma despesa bancária duplicada. Informe o valor total da compra ao parcelar; expressões como `3x de R$ 100` são recusadas por ambiguidade. Pagamentos de fatura continuam na tela Cartões > Faturas. Se a frase não indicar data em um lançamento realizado, a prévia sugere hoje e avisa para conferir. Previsões exigem uma data futura específica. Datas podem ser informadas como `DD/MM/AAAA` ou `AAAA-MM-DD`; `hoje`, `ontem` e `amanhã` também são aceitos em lançamentos realizados.
+Conta, cartão e categoria são localizados pelo nome completo **ou pelos tokens distintivos** (ex.: “Santander” encontra “Conta Santander”; “Nubank” encontra “Nubank Platinum” como sugestão). Se a mesma marca existe como conta e como cartão, a palavra “cartão/crédito” ou “conta/débito” desempata; sem nenhuma das duas, a prévia sugere as duas opções e permite converter movimentação ⇄ compra no cartão sem recomeçar. Transferências exigem conta de origem e destino diferentes e não viram receita nem despesa. Compras de cartão usam o fluxo oficial de compra parcelada: criam parcelas, dívidas derivadas e previsões nas faturas sem lançar uma despesa bancária duplicada. Informe o valor total da compra ao parcelar; expressões como `3x de R$ 100` são recusadas por ambiguidade. Pagamentos de fatura continuam na tela Cartões > Faturas. Se a frase não indicar data em um lançamento realizado, a prévia sugere hoje e avisa para conferir. Previsões exigem uma data futura. Datas podem ser informadas como `DD/MM/AAAA`, `AAAA-MM-DD`, `dia 15 de janeiro`, `vencimento dia 20`, dia da semana (“na sexta”), “mês que vem dia 10” ou “hoje”, “ontem” e “amanhã”. A descrição gravada é extraída da frase (sem valor, data, verbo e nomes de conta/cartão), com a frase original preservada como referência.
 
 ## Confiança, casos extras e desfazer
 
-A prévia mostra a **confiança de cada campo** (tipo, data, valor, conta/cartão e categoria) e avisa quando algo não foi reconhecido pelo nome (por exemplo, uma conta citada que não está cadastrada). Regras adicionais do interpretador:
+A prévia mostra a **confiança de cada campo** (tipo, data, valor, conta/cartão e categoria) e avisa quando algo não foi reconhecido pelo nome (por exemplo, uma conta citada que não está cadastrada). Quando há sugestões (contas/cartões parecidos, categorias prováveis), a prévia oferece **correção rápida** em botões que preenchem o campo correspondente, além do botão de converter movimentação ⇄ compra no cartão. A categoria pode ser sugerida pelo nome, por regras de memória da importação, por palavras-chave conhecidas (mercado → Alimentação, aluguel → Moradia, farmácia → Saúde etc.) ou pelo seu histórico de lançamentos parecidos; ao confirmar, a descrição limpa e a categoria escolhida são memorizadas (mesma memória da importação) para as próximas sugestões. Regras adicionais do interpretador:
 
 - `vencimento dia 20` / `vence dia 10` definem o dia do vencimento no mês corrente ou no seguinte, conforme realizado/previsto;
 - `boleto` sem verbo explícito é interpretado como despesa (planejada se houver vencimento);
@@ -30,4 +38,4 @@ Depois de confirmar, o painel inicial mostra o **último lançamento por texto**
 
 ## Limites atuais
 
-Pagamentos de fatura, compras pré-pagas, ajustes, reembolsos, recorrências, datas expressas apenas por mês e frases ambíguas pedem que a pessoa reformule ou use o formulário estruturado. A interpretação é determinística e limitada; ela não inventa dados nem grava sem confirmação.
+Pagamentos de fatura, compras pré-pagas, ajustes, reembolsos, recorrências, datas expressas apenas por mês (“em janeiro”, sem dia) e frases com duas intenções (“recebi X e paguei Y”) pedem que a pessoa reformule (um lançamento por vez) ou use o formulário estruturado. Valores por extenso complexos (milhões, “e cinquenta centavos” sem a parte inteira) seguem fora. A interpretação é determinística e limitada; ela não inventa dados nem grava sem confirmação.

@@ -323,29 +323,335 @@ def _fold_import_text(value):
     return "".join(character for character in decomposed if not unicodedata.combining(character))
 
 
-def _parse_conversation_entry(text, user):
+_ENTITY_STOPWORDS = {
+    "conta", "cartao", "cartoes", "de", "do", "da", "dos", "das",
+    "em", "no", "na", "o", "a", "um", "uma",
+}
+
+
+def _entity_tokens(name):
+    tokens = [t for t in re.findall(r"[a-z0-9]+", _fold_import_text(name)) if t not in _ENTITY_STOPWORDS]
+    return tokens or re.findall(r"[a-z0-9]+", _fold_import_text(name))
+
+
+def _fuzzy_entity_match(candidates, normalized):
+    """Casa entidade pelo nome completo ou por todos os tokens distintivos.
+
+    Retorna (entidade ou None, nível, sugestões): nível Alta para nome exato
+    ou cobertura total dos tokens; sugestões são os melhores casamentos
+    parciais (>= 50% dos tokens), para a prévia oferecer correção rápida.
+    """
+    text_tokens = set(re.findall(r"[a-z0-9]+", normalized))
+    exact, full, partial = [], [], []
+    for cand in candidates:
+        fname = _fold_import_text(cand.name).strip()
+        if fname and fname in normalized:
+            exact.append(cand)
+            continue
+        toks = list(dict.fromkeys(_entity_tokens(cand.name)))
+        if not toks:
+            continue
+        hits = [t for t in toks if t in text_tokens]
+        if not hits:
+            continue
+        coverage = len(set(hits)) / len(set(toks))
+        if coverage >= 1:
+            full.append(cand)
+        elif coverage >= 0.5:
+            partial.append((coverage, len(fname), cand))
+    partial.sort(key=lambda item: (-item[0], -item[1]))
+    suggestions = [cand for _cov, _len, cand in partial[:3]]
+    if exact:
+        best = max(exact, key=lambda c: len(_fold_import_text(c.name)))
+        return best, "Alta", suggestions
+    if full:
+        best = max(full, key=lambda c: len(_entity_tokens(c.name)))
+        return best, "Alta", suggestions
+    return None, "Baixa", suggestions
+
+
+_CONVERSATION_CATEGORY_KEYWORDS = {
+    "mercado": {"mercado", "alimentacao", "supermercado"},
+    "supermercado": {"mercado", "alimentacao", "supermercado"},
+    "padaria": {"alimentacao", "mercado", "padaria"},
+    "acougue": {"alimentacao", "mercado"},
+    "feira": {"alimentacao", "mercado"},
+    "hortifruti": {"alimentacao", "mercado"},
+    "restaurante": {"alimentacao", "restaurante"},
+    "lanche": {"alimentacao", "restaurante"},
+    "pizza": {"alimentacao", "restaurante"},
+    "ifood": {"alimentacao", "restaurante", "delivery"},
+    "delivery": {"alimentacao", "restaurante"},
+    "gasolina": {"transporte", "combustivel", "veiculo"},
+    "combustivel": {"transporte", "combustivel", "veiculo"},
+    "uber": {"transporte"},
+    "taxi": {"transporte"},
+    "onibus": {"transporte"},
+    "estacionamento": {"transporte", "veiculo"},
+    "pedagio": {"transporte", "veiculo"},
+    "farmacia": {"saude"},
+    "remedio": {"saude"},
+    "medico": {"saude"},
+    "dentista": {"saude"},
+    "netflix": {"assinatura", "streaming", "lazer", "entretenimento"},
+    "spotify": {"assinatura", "streaming", "lazer", "entretenimento"},
+    "assinatura": {"assinatura", "streaming"},
+    "aluguel": {"moradia", "casa"},
+    "condominio": {"moradia", "casa"},
+    "energia": {"moradia", "casa", "contas", "utilidades"},
+    "internet": {"moradia", "casa", "contas", "utilidades", "assinatura"},
+    "telefone": {"contas", "utilidades", "moradia"},
+    "iptu": {"moradia", "casa", "contas"},
+    "escola": {"educacao"},
+    "mensalidade": {"educacao"},
+    "curso": {"educacao"},
+    "presente": {"lazer", "presentes"},
+    "cinema": {"lazer", "entretenimento"},
+    "salario": {"salario", "renda", "trabalho"},
+    "venda": {"vendas", "renda"},
+}
+
+_PT_ONES = {
+    "zero": 0, "um": 1, "uma": 1, "dois": 2, "duas": 2, "tres": 3, "quatro": 4,
+    "cinco": 5, "seis": 6, "sete": 7, "oito": 8, "nove": 9,
+}
+_PT_TEENS = {
+    "dez": 10, "onze": 11, "doze": 12, "treze": 13, "quatorze": 14, "quinze": 15,
+    "dezesseis": 16, "dezessete": 17, "dezoito": 18, "dezenove": 19,
+}
+_PT_TENS = {
+    "vinte": 20, "trinta": 30, "quarenta": 40, "cinquenta": 50,
+    "sessenta": 60, "setenta": 70, "oitenta": 80, "noventa": 90,
+}
+_PT_HUNDREDS = {
+    "cem": 100, "cento": 100, "duzentos": 200, "duzentas": 200, "trezentos": 300,
+    "quatrocentos": 400, "quinhentos": 500, "seiscentos": 600,
+    "setecentos": 700, "oitocentos": 800, "novecentos": 900,
+}
+_PT_NUMBER_WORDS = set(_PT_ONES) | set(_PT_TEENS) | set(_PT_TENS) | set(_PT_HUNDREDS) | {"mil", "e"}
+
+
+def _pt_parse_below_1000(tokens):
+    total = 0
+    seen = False
+    for token in tokens:
+        if token == "e":
+            continue
+        if token in _PT_HUNDREDS:
+            total += _PT_HUNDREDS[token]
+        elif token in _PT_TENS:
+            total += _PT_TENS[token]
+        elif token in _PT_TEENS:
+            total += _PT_TEENS[token]
+        elif token in _PT_ONES:
+            total += _PT_ONES[token]
+        elif token.isdigit():
+            total += int(token)
+        else:
+            return None
+        seen = True
+    return total if seen else None
+
+
+def _pt_parse_int(tokens):
+    tokens = [t for t in tokens if t != "e" or True]
+    if "mil" in tokens:
+        idx = tokens.index("mil")
+        left = _pt_parse_below_1000(tokens[:idx]) if tokens[:idx] else 1
+        right = _pt_parse_below_1000(tokens[idx + 1:]) if tokens[idx + 1:] else 0
+        if left is None or right is None:
+            return None
+        return left * 1000 + right
+    return _pt_parse_below_1000(tokens)
+
+
+def _pt_word_amount(normalized):
+    """Valor por extenso simples: '<inteiro> reais [e <centavos> centavos]'."""
+    tokens = re.findall(r"[a-z]+|\d+", normalized)
+    candidates = []
+    for idx, token in enumerate(tokens):
+        if token not in ("reais", "real"):
+            continue
+        start = idx
+        while start > 0 and tokens[start - 1] in _PT_NUMBER_WORDS:
+            start -= 1
+        sequence = tokens[start:idx]
+        if not sequence or sequence == ["e"]:
+            continue
+        reais = _pt_parse_int(sequence)
+        if reais is None:
+            continue
+        centavos = 0
+        if idx + 2 < len(tokens) and tokens[idx + 1] == "e":
+            end = idx + 2
+            while end < len(tokens) and tokens[end] in _PT_NUMBER_WORDS:
+                end += 1
+            if end < len(tokens) and tokens[end] in ("centavos", "centavo"):
+                parsed = _pt_parse_int(tokens[idx + 2:end])
+                if parsed is not None:
+                    centavos = parsed
+        candidates.append(Decimal(reais) + Decimal(centavos) / Decimal(100))
+    distinct = set(candidates)
+    return candidates[0] if len(distinct) == 1 else None
+
+
+def _clean_conversation_description(original, matched_names=()):
+    text = original
+    text = re.sub(r"\b\d{4}-\d{1,2}-\d{1,2}\b|\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b", " ", text)
+    text = re.sub(
+        r"\b\d{1,2}\s+de\s+(?:janeiro|fevereiro|março|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)(?:\s+de\s+\d{2,4})?\b",
+        " ", text, flags=re.IGNORECASE,
+    )
+    text = re.sub(r"\b(?:vencimento|vence|vencendo|no\s+dia|dia)(?:\s+dia)?\s+\d{1,2}\b", " ", text, flags=re.IGNORECASE)
+    text = re.sub(r"\b(?:segunda|terça|terca|quarta|quinta|sexta|sábado|sabado|domingo)(?:-feira)?\b", " ", text, flags=re.IGNORECASE)
+    text = re.sub(r"\b(?:mês|mes|semana)\s+que\s+vem\b", " ", text, flags=re.IGNORECASE)
+    text = re.sub(r"\b(?:hoje|ontem|amanhã|amanha)\b", " ", text, flags=re.IGNORECASE)
+    text = re.sub(r"\b(?:em\s+)?\d{1,2}\s*(?:x|parcelas?)\b", " ", text, flags=re.IGNORECASE)
+    # Valor por extenso ("... reais e ... centavos") sai por tokens.
+    words = text.split()
+    folded_words = [_fold_import_text(w.strip(".,;:()")).strip() for w in words]
+    drop = set()
+    for idx, word in enumerate(folded_words):
+        if word in ("reais", "real", "centavos", "centavo"):
+            start = idx
+            while start > 0 and (folded_words[start - 1] in _PT_NUMBER_WORDS or folded_words[start - 1].isdigit()):
+                start -= 1
+            drop.update(range(start, idx + 1))
+            if word in ("reais", "real"):
+                nxt = idx + 1
+                while nxt < len(words) and folded_words[nxt] == "e":
+                    drop.add(nxt)
+                    nxt += 1
+                while nxt < len(words) and (folded_words[nxt] in _PT_NUMBER_WORDS or folded_words[nxt].isdigit()):
+                    drop.add(nxt)
+                    nxt += 1
+                if nxt < len(words) and folded_words[nxt] in ("centavos", "centavo"):
+                    drop.add(nxt)
+    if drop:
+        text = " ".join(word for pos, word in enumerate(words) if pos not in drop)
+    text = re.sub(r"R\$\s*", " ", text, flags=re.IGNORECASE)
+    text = re.sub(r"(?<![\d/])(?:\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+\.\d{2}|\d+(?:,\d{1,2})?)(?![\d/])", " ", text, count=1)
+    verbs = (
+        "tenho que pagar", "tenho que receber", "tenho que comprar",
+        "preciso pagar", "preciso receber", "preciso comprar",
+        "vou transferir", "vou pagar", "vou receber", "vou comprar", "vou gastar",
+        "irei pagar", "irei receber", "irei comprar",
+        "pretendo pagar", "pretendo receber", "pretendo comprar",
+        "planejo pagar", "planejo receber", "planejo comprar",
+        "paguei", "gastei", "comprei", "passei", "parcelei", "recebi", "ganhei",
+        "transferi", "transfiro", "depositei", "depositou", "depositaram",
+        "entrou", "caiu", "vendi", "comprar", "gastar", "pagar", "receber", "ganhar", "transferir",
+    )
+    for verb in verbs:
+        text = re.sub(rf"\b{re.escape(verb)}\b", " ", text, count=1, flags=re.IGNORECASE)
+    # Entidades casadas (conta/cartão/categoria) saem com o marcador anterior.
+    for name in matched_names:
+        if not name:
+            continue
+        folded = _fold_import_text(text)
+        fname = _fold_import_text(name).strip()
+        idx = folded.find(fname) if fname else -1
+        end = idx + len(fname) if idx >= 0 else -1
+        if idx < 0:
+            for tok in _entity_tokens(name):
+                found = re.search(rf"\b{re.escape(tok)}\b", folded)
+                if found:
+                    idx, end = found.start(), found.end()
+                    break
+        if idx < 0:
+            continue
+        start = idx
+        prefix = folded[:idx].rstrip()
+        changed = True
+        while changed:
+            changed = False
+            for marker in ("conta", "cartao", "categoria", "na", "no", "em", "a", "o"):
+                if prefix == marker or prefix.endswith(" " + marker):
+                    start = len(prefix) - len(marker)
+                    prefix = prefix[:start].rstrip()
+                    changed = True
+        text = (text[:start] + " " + text[end:]).strip()
+    text = re.sub(r"\b(da|de|do)\s+(para|pra)\s+(a|o)?\s*", " ", text, flags=re.IGNORECASE)
+    text = re.sub(r"\s+", " ", text).strip(" ,.;:")
+    while True:
+        stripped = re.sub(r"^(de|do|da|em|no|na|a|o|e|com)\s+", "", text, flags=re.IGNORECASE)
+        stripped = re.sub(r"\s+(de|da|do|em|no|na|para|com)$", "", stripped, flags=re.IGNORECASE)
+        if stripped == text:
+            break
+        text = stripped
+    if len(re.sub(r"[^0-9A-Za-zÀ-ÿ]", "", text)) < 2:
+        return original[:240]
+    return text[:240]
+
+
+def _learn_conversation_category(user, kind, category, description):
+    """Memoriza descrição -> categoria (mesma memória da importação)."""
+    if not category or kind not in (Category.Kind.INCOME, Category.Kind.EXPENSE):
+        return
+    key = _fold_import_text(description).strip()[:240]
+    if not key:
+        return
+    rule, created = CsvImportCategoryRule.objects.get_or_create(
+        user=user, kind=kind, description_key=key, defaults={"category": category},
+    )
+    if not created and rule.category_id != category.pk:
+        rule.category = category
+    rule.use_count = (rule.use_count or 0) + 1
+    rule.last_used_at = timezone.now()
+    rule.save(update_fields=["category", "use_count", "last_used_at"])
+
+
+def _parse_conversation_entry(text, user, force_kind=None):
     original = " ".join((text or "").split())
     normalized = _fold_import_text(original)
     if not original:
         raise ValueError("Escreva o que aconteceu ou o que está previsto.")
     if re.search(r"\b(fatura|pagamento\s+da\s+fatura|paguei\s+a\s+fatura)\b", normalized):
         raise ValueError("Pagamento de fatura não é compra nova. Registre-o em Cartões > Faturas para evitar duplicidade.")
-    if re.search(r"\b(transferi|transferir|transferencia|transfiro|transferirei)\b", normalized):
-        kind = "transfer"
-        is_planned = bool(re.search(r"\b(vou|irei|pretendo|planejo)\s+transferir\b", normalized))
-        movement_type = FinancialMovement.MovementType.TRANSFER
-    elif re.search(r"\b(cartao|cartoes)\b", normalized) and re.search(r"\b(comprei|comprar|compra|vou\s+comprar|irei\s+comprar)\b", normalized):
+    credit_cards_early = list(PaymentCard.objects.filter(
+        user=user, is_active=True, card_type=PaymentCard.CardType.CREDIT
+    ).order_by("name"))
+    early_card, _early_card_level, _early_card_suggestions = _fuzzy_entity_match(credit_cards_early, normalized)
+    expense_verb_card = re.search(r"\b(paguei|gastei|comprei|comprar|compra|passei|parcelei|gastar)\b", normalized)
+    planned_aux_expense = re.search(
+        r"\b(vou|irei|pretendo|planejo|preciso|tenho\s+que)\s+(comprar|gastar|pagar)\b", normalized
+    )
+    explicit_card_word = bool(
+        re.search(r"\b(cartao|cartoes)\b", normalized) or re.search(r"\bno\s+credito\b", normalized)
+    )
+    explicit_account_word = bool(re.search(r"\b(conta|debito)\b", normalized))
+    parcel_word = bool(
+        re.search(r"\b\d{1,2}\s*x\b", normalized)
+        or re.search(r"\b(parcelad\w+|parcelei)\b", normalized)
+    )
+    is_card_intent = bool(
+        (explicit_card_word and expense_verb_card)
+        or (early_card is not None and expense_verb_card and not explicit_account_word)
+        or (parcel_word and expense_verb_card and (explicit_card_word or early_card is not None))
+    )
+    transfer_match = re.search(r"\b(transferi|transferir|transferencia|transfiro|transferirei)\b", normalized)
+    if force_kind == "card_purchase":
         kind = "card_purchase"
         if re.search(r"\b(\d{1,2})\s*x\s*de\s*r\$", normalized):
             raise ValueError("Informe o valor total da compra, por exemplo ‘R$ 300 em 3x’; não consigo deduzir com segurança se o valor citado é da parcela ou da compra inteira.")
-        is_planned = bool(re.search(r"\b(vou|irei|pretendo|planejo)\s+comprar\b", normalized))
+        is_planned = bool(planned_aux_expense)
+        movement_type = FinancialMovement.MovementType.EXPENSE
+    elif force_kind != "movement" and transfer_match:
+        kind = "transfer"
+        is_planned = bool(re.search(r"\b(vou|irei|pretendo|planejo)\s+transferir\b", normalized))
+        movement_type = FinancialMovement.MovementType.TRANSFER
+    elif force_kind != "movement" and is_card_intent:
+        kind = "card_purchase"
+        if re.search(r"\b(\d{1,2})\s*x\s*de\s*r\$", normalized):
+            raise ValueError("Informe o valor total da compra, por exemplo ‘R$ 300 em 3x’; não consigo deduzir com segurança se o valor citado é da parcela ou da compra inteira.")
+        is_planned = bool(planned_aux_expense)
         movement_type = FinancialMovement.MovementType.EXPENSE
     else:
         kind = "movement"
-        planned_income = re.search(r"\b(vou|irei|pretendo|planejo)\s+(receber|ganhar)\b", normalized)
-        planned_expense = re.search(r"\b(vou|irei|pretendo|planejo|preciso)\s+(pagar|gastar|comprar)\b", normalized)
-        realized_income = re.search(r"\b(recebi|ganhei|entrou|caiu)\b", normalized)
-        realized_expense = re.search(r"\b(paguei|gastei|comprei)\b", normalized)
+        planned_income = re.search(r"\b(vou|irei|pretendo|planejo|preciso|tenho\s+que)\s+(receber|ganhar)\b", normalized)
+        planned_expense = re.search(r"\b(vou|irei|pretendo|planejo|preciso|tenho\s+que)\s+(pagar|gastar|comprar)\b", normalized)
+        realized_income = re.search(r"\b(recebi|ganhei|entrou|caiu|depositou|depositaram|depositei|vendi)\b", normalized)
+        realized_expense = re.search(r"\b(paguei|gastei|comprei|passei|parcelei)\b", normalized)
         intents = [
             (planned_income, FinancialMovement.MovementType.INCOME, True),
             (planned_expense, FinancialMovement.MovementType.EXPENSE, True),
@@ -353,11 +659,23 @@ def _parse_conversation_entry(text, user):
             (realized_expense, FinancialMovement.MovementType.EXPENSE, False),
         ]
         matched = [item for item in intents if item[0]]
+        if not matched:
+            _month_names = "janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro"
+            future_marker = (
+                re.search(rf"\b(amanha|mes que vem|semana que vem|dia\s+\d{{1,2}}|{_month_names})\b", normalized)
+                or re.search(r"\b\d{4}-\d|\b\d{1,2}/\d", normalized)
+            )
+            if re.search(r"\b(pagar|gastar|comprar)\b", normalized) and future_marker:
+                matched = [(True, FinancialMovement.MovementType.EXPENSE, True)]
+            elif re.search(r"\b(receber|ganhar)\b", normalized) and future_marker:
+                matched = [(True, FinancialMovement.MovementType.INCOME, True)]
+            elif re.search(r"\bsalario\b", normalized):
+                matched = [(True, FinancialMovement.MovementType.INCOME, False)]
         if not matched and re.search(r"\bboleto\b", normalized):
             boleto_planned = bool(re.search(r"\b(vencimento|vence|para\s+pagar)\b", normalized))
             matched = [(True, FinancialMovement.MovementType.EXPENSE, boleto_planned)]
         if len(matched) != 1:
-            raise ValueError("Não identifiquei com segurança receita, despesa, transferência ou compra no cartão. Informe também o cartão em compras de crédito.")
+            raise ValueError("Não identifiquei com segurança receita, despesa, transferência ou compra no cartão. Tente uma frase como ‘Paguei R$ 84,90 no mercado hoje na conta Santander’ ou ‘Gastei R$ 200 no cartão Nubank em 3x ontem’.")
         _, movement_type, is_planned = matched[0]
     if re.search(r"\b(nao|nunca)\b", normalized):
         raise ValueError("A frase contém uma negação. Reescreva o lançamento afirmativo antes de continuar.")
@@ -368,7 +686,28 @@ def _parse_conversation_entry(text, user):
     )
     date_match = date_pattern.search(original)
     today = timezone.localdate()
-    explicit_day_match = re.search(r"\b(?:vencimento|vence|vencendo|no\s+dia)(?:\s+dia)?\s+(\d{1,2})\b", normalized)
+    explicit_day_match = re.search(r"\b(?:vencimento|vence|vencendo|no\s+dia|dia)(?:\s+dia)?\s+(\d{1,2})\b", normalized)
+    _month_numbers = {
+        "janeiro": 1, "fevereiro": 2, "marco": 3, "abril": 4, "maio": 5, "junho": 6,
+        "julho": 7, "agosto": 8, "setembro": 9, "outubro": 10, "novembro": 11, "dezembro": 12,
+    }
+    month_date_match = re.search(
+        r"\b(?P<day>\d{1,2})\s+de\s+(?P<month>janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)(?:\s+de\s+(?P<year>\d{2,4}))?\b",
+        normalized,
+    )
+    _weekday_numbers = {
+        "segunda": 0, "terca": 1, "quarta": 2, "quinta": 3, "sexta": 4, "sabado": 5, "domingo": 6,
+    }
+    weekday_match = re.search(
+        r"\b(segunda|terca|quarta|quinta|sexta|sabado|domingo)(?:-feira)?\b", normalized
+    )
+    mes_que_vem = bool(re.search(r"\bmes que vem\b", normalized))
+    semana_que_vem = bool(re.search(r"\bsemana que vem\b", normalized))
+
+    def _clamp_day(year_value, month_value, day_value):
+        following = date(year_value + (month_value == 12), 1 if month_value == 12 else month_value + 1, 1)
+        last_day = (following - timedelta(days=1)).day
+        return date(year_value, month_value, min(day_value, last_day))
     if date_match:
         raw_date = date_match.group("ymd") or date_match.group("dmy")
         try:
@@ -384,6 +723,35 @@ def _parse_conversation_entry(text, user):
         except ValueError as exc:
             raise ValueError("Não consegui interpretar a data. Use DD/MM/AAAA, por exemplo 15/01/2027.") from exc
         without_date = original[:date_match.start()] + " " + original[date_match.end():]
+    elif month_date_match:
+        _md_year = int(month_date_match.group("year")) if month_date_match.group("year") else today.year
+        if _md_year < 100:
+            _md_year += 2000
+        event_date = _clamp_day(
+            _md_year,
+            _month_numbers[month_date_match.group("month")],
+            int(month_date_match.group("day")),
+        )
+        if not month_date_match.group("year"):
+            if is_planned and event_date <= today:
+                event_date = _clamp_day(
+                    _md_year + 1,
+                    _month_numbers[month_date_match.group("month")],
+                    int(month_date_match.group("day")),
+                )
+            elif not is_planned and event_date > today:
+                event_date = _clamp_day(
+                    _md_year - 1,
+                    _month_numbers[month_date_match.group("month")],
+                    int(month_date_match.group("day")),
+                )
+        without_date = re.sub(
+            r"\b\d{1,2}\s+de\s+(?:janeiro|fevereiro|março|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)(?:\s+de\s+\d{2,4})?\b",
+            " ",
+            original,
+            count=1,
+            flags=re.IGNORECASE,
+        )
     elif explicit_day_match:
         wanted_day = int(explicit_day_match.group(1))
 
@@ -394,19 +762,40 @@ def _parse_conversation_entry(text, user):
             return date(year_value, month_value, min(wanted_day, last_day))
 
         event_date = _clamped(today.year, today.month)
-        if is_planned and event_date <= today:
+        if mes_que_vem:
+            following = date(today.year + (today.month == 12), 1 if today.month == 12 else today.month + 1, 1)
+            event_date = _clamped(following.year, following.month)
+        elif is_planned and event_date <= today:
             following = date(today.year + (today.month == 12), 1 if today.month == 12 else today.month + 1, 1)
             event_date = _clamped(following.year, following.month)
         elif not is_planned and event_date > today:
             previous_last = date(today.year, today.month, 1) - timedelta(days=1)
             event_date = _clamped(previous_last.year, previous_last.month)
         without_date = re.sub(
-            r"\b(?:vencimento|vence|vencendo|no\s+dia)(?:\s+dia)?\s+\d{1,2}\b",
+            r"\b(?:vencimento|vence|vencendo|no\s+dia|dia)(?:\s+dia)?\s+\d{1,2}\b",
             " ",
             original,
             count=1,
             flags=re.IGNORECASE,
         )
+    elif weekday_match:
+        _target_weekday = _weekday_numbers[weekday_match.group(1)]
+        if is_planned:
+            _delta = (_target_weekday - today.weekday()) % 7 or 7
+            event_date = today + timedelta(days=_delta)
+        else:
+            _delta = (today.weekday() - _target_weekday) % 7
+            event_date = today - timedelta(days=_delta)
+        without_date = re.sub(
+            r"\b(?:segunda|terça|terca|quarta|quinta|sexta|sábado|sabado|domingo)(?:-feira)?\b",
+            " ",
+            original,
+            count=1,
+            flags=re.IGNORECASE,
+        )
+    elif semana_que_vem:
+        event_date = today + timedelta(days=7)
+        without_date = original
     elif re.search(r"\bamanha\b", normalized):
         event_date = today + timedelta(days=1)
         without_date = original
@@ -422,19 +811,44 @@ def _parse_conversation_entry(text, user):
     if not is_planned and event_date > today:
         raise ValueError("A data futura não combina com um lançamento realizado. Use ‘vou pagar’ ou ‘vou receber’ para uma previsão.")
     month_names = "janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro"
-    if is_planned and not date_match and not explicit_day_match and re.search(rf"\b(?:em|no|na)\s+(?:{month_names})\b", normalized):
+    if is_planned and not date_match and not explicit_day_match and not month_date_match and re.search(rf"\b(?:em|no|na)\s+(?:{month_names})\b", normalized):
         raise ValueError("Para uma previsão, informe também o dia, por exemplo 15/01/2027.")
 
     amount_source = re.sub(r"\b(?:em\s+)?\d{1,2}\s*(?:x|parcelas?)\b", " ", without_date, flags=re.IGNORECASE)
+    amount_source = re.sub(
+        r"(\d+)\s+reais?\s+e\s+(\d{1,2})\s+centavos?\b",
+        lambda m: format(Decimal(m.group(1)) + Decimal(m.group(2)) / Decimal(100), "f").replace(".", ","),
+        amount_source,
+        flags=re.IGNORECASE,
+    )
     if re.search(r"\b\d{1,2}\s*x\s*de\s*r\$", normalized):
         raise ValueError("Para evitar interpretar a parcela como valor total, informe apenas o total e a quantidade, como ‘R$ 300 em 3x’.")
-    amount_pattern = re.compile(r"(?<![\d/])(?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d{1,2})?(?![\d/])")
+    amount_pattern = re.compile(
+        r"(?<![\d/])(?:\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+\.\d{2}|\d+(?:,\d{1,2})?)(?![\d/])"
+    )
     amount_values = amount_pattern.findall(amount_source)
-    if len(amount_values) != 1:
-        raise ValueError("Não encontrei um único valor. Informe um valor em reais, como R$ 84,90.")
-    amount_text = amount_values[0]
+
+    def _amount_from_text(amount_text):
+        if "," in amount_text:
+            return Decimal(amount_text.replace(".", "").replace(",", "."))
+        if "." in amount_text:
+            _head, _tail = amount_text.rsplit(".", 1)
+            if len(_tail) == 3:
+                return Decimal(amount_text.replace(".", ""))
+            return Decimal(amount_text)
+        return Decimal(amount_text)
+
+    word_amount = _pt_word_amount(normalized)
     try:
-        amount = Decimal(amount_text.replace(".", "").replace(",", "."))
+        if len(amount_values) == 1 and word_amount is None:
+            amount = _amount_from_text(amount_values[0])
+        elif not amount_values and word_amount is not None:
+            amount = word_amount
+        elif len(amount_values) == 1 and word_amount is not None:
+            # Dígitos e por extenso na mesma frase: usa o valor digitado.
+            amount = _amount_from_text(amount_values[0])
+        else:
+            raise ValueError("Não encontrei um único valor. Informe um valor em reais, como R$ 84,90.")
     except InvalidOperation as exc:
         raise ValueError("Não consegui interpretar o valor informado.") from exc
     if amount <= 0:
@@ -442,10 +856,73 @@ def _parse_conversation_entry(text, user):
 
     category_kind = Category.Kind.INCOME if movement_type == FinancialMovement.MovementType.INCOME else Category.Kind.EXPENSE
     categories = list(Category.objects.filter(user=user, is_active=True, kind=category_kind).order_by("name"))
-    matched_categories = [category for category in categories if _fold_import_text(category.name) in normalized]
-    category = max(matched_categories, key=lambda item: len(item.name)) if matched_categories else None
-    date_was_inferred = not date_match and not explicit_day_match and not re.search(r"\b(hoje|ontem|amanha)\b", normalized)
-    date_confidence = "Baixa" if date_was_inferred else ("Média" if explicit_day_match else "Alta")
+    category, category_level, category_suggestions = _fuzzy_entity_match(categories, normalized)
+    if category is None:
+        text_word_set = set(re.findall(r"[a-z0-9]+", normalized))
+        suggested_categories = {}
+
+        def _add_suggestion(cat, score):
+            if cat is not None and cat.is_active:
+                suggested_categories[cat.pk] = (score, cat)
+
+        # Memória da importação (regras descrição -> categoria).
+        for rule in CsvImportCategoryRule.objects.filter(
+            user=user, kind=category_kind
+        ).select_related("category"):
+            rule_tokens = set(_entity_tokens(rule.description_key)) | set(
+                re.findall(r"[a-z0-9]+", _fold_import_text(rule.description_key))
+            )
+            overlap = len({t for t in rule_tokens if len(t) >= 4} & text_word_set)
+            if overlap:
+                _add_suggestion(rule.category, overlap * 10)
+        # Palavras-chave conhecidas -> tokens do nome da categoria.
+        for keyword, target_tokens in _CONVERSATION_CATEGORY_KEYWORDS.items():
+            if keyword not in text_word_set:
+                continue
+            for cat in categories:
+                if set(_entity_tokens(cat.name)) & target_tokens:
+                    _add_suggestion(cat, 5)
+        # Histórico: descrições passadas parecidas com esta frase.
+        if not suggested_categories:
+            distinctive = {t for t in text_word_set if len(t) >= 4 and t not in _ENTITY_STOPWORDS}
+            history_scores = {}
+            category_by_id = {cat.pk: cat for cat in categories}
+            past_movements = (
+                FinancialMovement.objects.filter(
+                    user=user, category__isnull=False, category__kind=category_kind,
+                    status__in=(FinancialMovement.Status.CONFIRMED, FinancialMovement.Status.RECONCILED),
+                )
+                .select_related("category")
+                .order_by("-created_at")[:200]
+            )
+            for past in past_movements.iterator():
+                past_tokens = set(re.findall(
+                    r"[a-z0-9]+",
+                    _fold_import_text(past.normalized_description or past.description),
+                ))
+                overlap = len(distinctive & past_tokens)
+                if overlap and past.category_id in category_by_id:
+                    history_scores[past.category_id] = history_scores.get(past.category_id, 0) + overlap
+            if history_scores:
+                best_score = max(history_scores.values())
+                best_ids = [cid for cid, score in history_scores.items() if score == best_score]
+                if len(best_ids) == 1:
+                    _add_suggestion(category_by_id[best_ids[0]], best_score)
+        if suggested_categories:
+            ranked = sorted(suggested_categories.values(), key=lambda item: -item[0])
+            category_suggestions = [cat for _score, cat in ranked[:3]]
+            if len(ranked) == 1 or ranked[0][0] > ranked[1][0]:
+                category = ranked[0][1]
+                category_level = "Média"
+    date_was_inferred = (
+        not date_match and not explicit_day_match and not month_date_match and not weekday_match
+        and not mes_que_vem and not semana_que_vem
+        and not re.search(r"\b(hoje|ontem|amanha)\b", normalized)
+    )
+    date_confidence = (
+        "Baixa" if date_was_inferred
+        else ("Média" if (explicit_day_match or month_date_match or weekday_match or mes_que_vem or semana_que_vem) and not date_match else "Alta")
+    )
 
     def _missing_name(pattern):
         match = re.search(pattern, normalized)
@@ -461,11 +938,7 @@ def _parse_conversation_entry(text, user):
     }
 
     if kind == "card_purchase":
-        cards = list(PaymentCard.objects.filter(
-            user=user, is_active=True, card_type=PaymentCard.CardType.CREDIT
-        ).order_by("name"))
-        matched_cards = [card for card in cards if _fold_import_text(card.name) in normalized]
-        card = max(matched_cards, key=lambda item: len(item.name)) if matched_cards else None
+        card, card_level, card_suggestions = _fuzzy_entity_match(credit_cards_early, normalized)
         installment_match = re.search(r"\b(?:em\s+)?(?P<count>\d{1,2})\s*(?:x|parcelas?)\b", normalized)
         initial.update({
             "card": card.pk if card else None,
@@ -475,35 +948,55 @@ def _parse_conversation_entry(text, user):
             "installment_count": int(installment_match.group("count")) if installment_match else 1,
             "status": CardPurchase.Status.PLANNED if is_planned else CardPurchase.Status.CONFIRMED,
         })
+        initial["description"] = _clean_conversation_description(
+            original,
+            matched_names=[card.name if card else None, category.name if category else None],
+        )
         missing_card = _missing_name(r"cartao\s+([a-z0-9 ]+)") if not card else None
+        _all_accounts = list(FinancialAccount.objects.filter(user=user, is_active=True).order_by("name"))
+        _acc_match, _acc_level, _acc_partials = _fuzzy_entity_match(_all_accounts, normalized)
+        account_suggestions = ([_acc_match] if _acc_match else []) + [
+            sug for sug in _acc_partials if _acc_match is None or sug.pk != _acc_match.pk
+        ]
         return {"kind": kind, "initial": initial, "category": category, "account": None,
                 "destination_account": None, "card": card, "date_was_inferred": date_was_inferred,
                 "confidence": {
                     "Tipo": "Alta",
                     "Data": date_confidence,
                     "Valor": "Alta",
-                    "Cartão": "Alta" if card else "Baixa",
-                    "Categoria": "Alta" if category else "Baixa",
+                    "Cartão": card_level if card else "Baixa",
+                    "Categoria": category_level if category else "Baixa",
+                },
+                "suggestions": {
+                    "cards": card_suggestions,
+                    "categories": category_suggestions,
+                    "accounts": account_suggestions,
+                    "destination_accounts": [],
                 },
                 "unrecognized": [f"cartão “{missing_card}”"] if missing_card else []}
 
     accounts = list(FinancialAccount.objects.filter(user=user, is_active=True).order_by("name"))
     account = destination_account = None
+    account_level = destination_level = "Baixa"
+    account_suggestions = []
+    destination_suggestions = []
+    card_suggestions = []
     if kind == "transfer":
         sides = re.split(r"\s+par[ao]\s+", normalized, maxsplit=1)
         if len(sides) == 2:
-            source_matches = [item for item in accounts if _fold_import_text(item.name) in sides[0]]
-            destination_matches = [item for item in accounts if _fold_import_text(item.name) in sides[1]]
-            if source_matches:
-                account = max(source_matches, key=lambda item: len(item.name))
-            if destination_matches:
-                destination_account = max(destination_matches, key=lambda item: len(item.name))
+            account, account_level, account_suggestions = _fuzzy_entity_match(accounts, sides[0])
+            destination_account, destination_level, destination_suggestions = _fuzzy_entity_match(accounts, sides[1])
         initial["movement_type"] = movement_type
         initial["account"] = account.pk if account else None
         initial["destination_account"] = destination_account.pk if destination_account else None
     else:
-        matched_accounts = [account_item for account_item in accounts if _fold_import_text(account_item.name) in normalized]
-        account = max(matched_accounts, key=lambda item: len(item.name)) if matched_accounts else None
+        account, account_level, account_suggestions = _fuzzy_entity_match(accounts, normalized)
+        if early_card is not None:
+            card_suggestions = [early_card] + [
+                sug for sug in _early_card_suggestions if sug.pk != early_card.pk
+            ]
+        elif _early_card_suggestions:
+            card_suggestions = list(_early_card_suggestions)
         initial.update({
             "movement_type": movement_type,
             "due_date": event_date if is_planned else None,
@@ -511,14 +1004,22 @@ def _parse_conversation_entry(text, user):
             "account": account.pk if account else None,
             "category": category.pk if category else None,
         })
+    initial["description"] = _clean_conversation_description(
+        original,
+        matched_names=[
+            account.name if account else None,
+            destination_account.name if destination_account else None,
+            category.name if category else None,
+        ],
+    )
     initial["status"] = FinancialMovement.Status.PLANNED if is_planned else FinancialMovement.Status.CONFIRMED
     if kind == "transfer":
         entity_confidence = {
-            "Conta de origem": "Alta" if account else "Baixa",
-            "Conta de destino": "Alta" if destination_account else "Baixa",
+            "Conta de origem": account_level if account else "Baixa",
+            "Conta de destino": destination_level if destination_account else "Baixa",
         }
     else:
-        entity_confidence = {"Conta": "Alta" if account else "Baixa"}
+        entity_confidence = {"Conta": account_level if account else "Baixa"}
     missing_account = _missing_name(r"conta\s+([a-z0-9 ]+)") if not account else None
     missing_destination = (
         _missing_name(r"para\s+(?:a\s+)?conta\s+([a-z0-9 ]+)")
@@ -537,10 +1038,16 @@ def _parse_conversation_entry(text, user):
         **entity_confidence,
     }
     if kind != "transfer":
-        confidence["Categoria"] = "Alta" if category else "Baixa"
+        confidence["Categoria"] = category_level if category else "Baixa"
     return {"kind": kind, "initial": initial, "category": category, "account": account,
             "destination_account": destination_account, "card": None, "date_was_inferred": date_was_inferred,
             "confidence": confidence,
+            "suggestions": {
+                "accounts": account_suggestions,
+                "cards": card_suggestions,
+                "categories": category_suggestions,
+                "destination_accounts": destination_suggestions,
+            },
             "unrecognized": unrecognized}
 
 
@@ -3606,6 +4113,9 @@ def conversation_entry(request):
                         action=CardPurchaseAudit.Action.CREATED,
                         after=card_purchase_snapshot(purchase),
                     )
+                    _learn_conversation_category(
+                        request.user, Category.Kind.EXPENSE, purchase.category, purchase.description
+                    )
                 request.session["conversation_last_action"] = {
                     "kind": "card_purchase",
                     "purchase_id": str(purchase.pk),
@@ -3620,6 +4130,9 @@ def conversation_entry(request):
                     movement=movement,
                     action=FinancialMovementAudit.Action.CREATED,
                     after=movement_snapshot(movement),
+                )
+                _learn_conversation_category(
+                    request.user, movement.movement_type, movement.category, movement.description
                 )
             request.session["conversation_last_action"] = {
                 "kind": "movement",
@@ -3639,7 +4152,10 @@ def conversation_entry(request):
     if request.method == "POST" and text_form.is_valid():
         original_text = text_form.cleaned_data["text"]
         try:
-            parsed = _parse_conversation_entry(original_text, request.user)
+            force_kind = request.POST.get("convert_kind") or None
+            if force_kind not in ("movement", "card_purchase"):
+                force_kind = None
+            parsed = _parse_conversation_entry(original_text, request.user, force_kind=force_kind)
         except ValueError as exc:
             text_form.add_error("text", str(exc))
         else:
@@ -3672,6 +4188,22 @@ def conversation_entry(request):
             low_fields = [item["label"] for item in confidence_rows if item["level"] == "Baixa"]
             if low_fields:
                 hints.append("Confiança baixa em: " + ", ".join(low_fields) + ". Confira antes de salvar.")
+            parsed_suggestions = parsed.get("suggestions") or {}
+
+            def _suggestion_rows(objs):
+                return [{"pk": str(obj.pk), "label": obj.name} for obj in (objs or [])]
+
+            suggestions = {
+                "accounts": _suggestion_rows(parsed_suggestions.get("accounts")),
+                "cards": _suggestion_rows(parsed_suggestions.get("cards")),
+                "categories": _suggestion_rows(parsed_suggestions.get("categories")),
+                "destination_accounts": _suggestion_rows(parsed_suggestions.get("destination_accounts")),
+            }
+            convert_kind = None
+            if entry_kind == "movement" and parsed["initial"].get("movement_type") == FinancialMovement.MovementType.EXPENSE:
+                convert_kind = "card_purchase"
+            elif entry_kind == "card_purchase":
+                convert_kind = "movement"
             form = CardPurchaseForm(user=request.user, initial=parsed["initial"]) if entry_kind == "card_purchase" else FinancialMovementForm(user=request.user, initial=parsed["initial"])
             return render(request, "dashboard/conversation_entry.html", {
                 "preview": True,
@@ -3680,8 +4212,18 @@ def conversation_entry(request):
                 "hints": hints,
                 "confidence": confidence_rows,
                 "entry_kind": entry_kind,
+                "suggestions": suggestions,
+                "convert_kind": convert_kind,
             })
-    return render(request, "dashboard/conversation_entry.html", {"text_form": text_form})
+    return render(request, "dashboard/conversation_entry.html", {
+        "text_form": text_form,
+        "examples": [
+            "Gastei R$ 200 no cartão Nubank em 3x ontem",
+            "Paguei o aluguel de R$ 1.800 dia 10 na conta Santander",
+            "Caiu meu salário de R$ 5.200 hoje na Santander",
+            "Comprei por oitenta e quatro reais e noventa centavos no mercado",
+        ],
+    })
 
 
 @login_required

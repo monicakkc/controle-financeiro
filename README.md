@@ -20,7 +20,7 @@ Dá para navegar entre meses e comparar o que foi planejado com o que realmente 
 
 ## Lançar por texto
 
-Você escreve (ou dita) do jeito que fala — por exemplo, *"mercado 87,50 no débito ontem"* — e o sistema monta uma **prévia do lançamento** com valor, data, tipo e categoria sugerida.
+Você escreve (ou dita) do jeito que fala — por exemplo, *"paguei 87,50 no mercado hoje no cartão Nubank"* ou *"gastei 200 no crédito em 3x ontem"* — e o sistema monta uma **prévia do lançamento** com valor, data, tipo e categoria sugerida. Compras com a palavra “cartão”/“crédito” vão para o cartão independentemente do verbo; conta, cartão e categoria são localizados também por nome parcial, e a prévia oferece correção rápida (botões de sugestão e conversão entre conta e cartão) nos campos de baixa confiança.
 
 Nada é gravado sem a sua confirmação: você revisa, ajusta o que quiser e só então salva. O reconhecimento acontece dentro da sua própria máquina, sem enviar seus dados para serviços externos.
 

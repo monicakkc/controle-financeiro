@@ -13,6 +13,16 @@
         {% if hints %}<div class="data-warning"><strong>Confira estes campos</strong><span>{% for hint in hints %}{{ hint }}{% if not forloop.last %} {% endif %}{% endfor %}</span></div>{% endif %}
         {% if confidence %}<div class="data-warning"><strong>Confiança da interpretação</strong><span>{% for item in confidence %}{{ item.label }}: <span class="status-pill {% if item.level == 'Alta' %}status-confirmed{% elif item.level == 'Média' %}status-planned{% else %}status-cancelled{% endif %}">{{ item.level }}</span>{% if not forloop.last %} · {% endif %}{% endfor %}</span></div>{% endif %}
         <blockquote class="conversation-quote">{{ original_text }}</blockquote>
+        {% if suggestions or convert_kind %}
+        <section class="data-warning quick-fix-panel"><strong>Correção rápida</strong>
+          {% if suggestions.categories %}<div class="quick-fix-row"><span>Categoria:</span>{% for sug in suggestions.categories %}<button type="button" class="secondary-button quick-pick" data-target="id_category" data-value="{{ sug.pk }}" aria-pressed="false">{{ sug.label }}</button>{% endfor %}</div>{% endif %}
+          {% if entry_kind != 'card_purchase' and entry_kind != 'transfer' and suggestions.accounts %}<div class="quick-fix-row"><span>Conta:</span>{% for sug in suggestions.accounts %}<button type="button" class="secondary-button quick-pick" data-target="id_account" data-value="{{ sug.pk }}" aria-pressed="false">{{ sug.label }}</button>{% endfor %}</div>{% endif %}
+          {% if entry_kind == 'transfer' and suggestions.accounts %}<div class="quick-fix-row"><span>Origem:</span>{% for sug in suggestions.accounts %}<button type="button" class="secondary-button quick-pick" data-target="id_account" data-value="{{ sug.pk }}" aria-pressed="false">{{ sug.label }}</button>{% endfor %}</div>{% endif %}
+          {% if entry_kind == 'transfer' and suggestions.destination_accounts %}<div class="quick-fix-row"><span>Destino:</span>{% for sug in suggestions.destination_accounts %}<button type="button" class="secondary-button quick-pick" data-target="id_destination_account" data-value="{{ sug.pk }}" aria-pressed="false">{{ sug.label }}</button>{% endfor %}</div>{% endif %}
+          {% if entry_kind == 'card_purchase' and suggestions.cards %}<div class="quick-fix-row"><span>Cartão:</span>{% for sug in suggestions.cards %}<button type="button" class="secondary-button quick-pick" data-target="id_card" data-value="{{ sug.pk }}" aria-pressed="false">{{ sug.label }}</button>{% endfor %}</div>{% endif %}
+          {% if convert_kind %}<form method="post" class="quick-convert">{% csrf_token %}<input type="hidden" name="step" value="preview"><input type="hidden" name="text" value="{{ original_text }}"><button class="secondary-link" type="submit" name="convert_kind" value="{{ convert_kind }}">{% if convert_kind == 'card_purchase' %}Era uma compra no cartão{% else %}Era na conta{% endif %}</button></form>{% endif %}
+        </section>
+        {% endif %}
         <form method="post" novalidate>{% csrf_token %}<input type="hidden" name="step" value="confirm"><input type="hidden" name="entry_kind" value="{{ entry_kind|default:'movement' }}"><input type="hidden" name="original_text" value="{{ original_text }}">{% include "partials/form_errors.html" %}
           <div class="form-grid">{% for field in form %}<div class="form-field{% if field.name == 'description' %} full-width{% endif %}"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% if field.help_text %}<small>{{ field.help_text }}</small>{% endif %}{% for error in field.errors %}<span class="field-error">{{ error }}</span>{% endfor %}</div>{% endfor %}</div>
           <div class="form-actions"><a class="secondary-link" href="{% url 'conversation_entry' %}">Recomeçar</a><button class="primary-button" type="submit">Confirmar e salvar</button></div>
@@ -22,11 +32,38 @@
       <section class="panel form-panel">
         <form method="post" novalidate>{% csrf_token %}{% include "partials/form_errors.html" with form=text_form %}
           <div class="form-field full-width"><label for="{{ text_form.text.id_for_label }}">{{ text_form.text.label }}</label>{{ text_form.text }}{% if text_form.text.help_text %}<small>{{ text_form.text.help_text }}</small>{% endif %}{% for error in text_form.text.errors %}<span class="field-error">{{ error }}</span>{% endfor %}</div>
+          {% if examples %}<div class="conversation-examples"><span>Exemplos:</span>{% for example in examples %}<button type="button" class="secondary-button example-pick" data-text="{{ example }}">{{ example }}</button>{% endfor %}</div>{% endif %}
           <div class="data-warning"><strong>O que esta versão entende</strong><span>Receitas e despesas; transferências entre contas próprias; compras em cartão de crédito, inclusive parceladas. Pagamentos de fatura continuam na tela Cartões. Sempre revise a prévia.</span></div>
           <div class="form-actions"><a class="secondary-link" href="{% url 'movement_list' %}">Voltar</a><button class="primary-button" type="submit">Gerar prévia</button></div>
         </form>
       </section>
     {% endif %}
+    <script>
+      document.querySelectorAll(".quick-pick").forEach((button) => {
+        button.addEventListener("click", () => {
+          const field = document.getElementById(button.dataset.target);
+          if (field) {
+            field.value = button.dataset.value;
+            field.dispatchEvent(new Event("change", { bubbles: true }));
+          }
+          const row = button.closest(".quick-fix-row");
+          if (row) {
+            row.querySelectorAll(".quick-pick").forEach((other) => {
+              other.setAttribute("aria-pressed", other === button ? "true" : "false");
+            });
+          }
+        });
+      });
+      document.querySelectorAll(".example-pick").forEach((button) => {
+        button.addEventListener("click", () => {
+          const field = document.getElementById("{{ text_form.text.id_for_label }}");
+          if (field) {
+            field.value = button.dataset.text;
+            field.focus();
+          }
+        });
+      });
+    </script>
   </main>
 </div>
 {% endblock %}
