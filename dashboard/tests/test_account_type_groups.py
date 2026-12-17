@@ -245,8 +245,7 @@ class DashboardAccountGroupsTests(AccountTypeGroupsBase):
         # Despesas (realizadas e de cartões) aparecem em vinho.
         self.assertContains(response, 'class="expense-value">R$ 60,00</strong>')
         self.assertLess(content.index('aria-label="Cartões"'), content.index("Ver pendências"))
-        # O painel Lançar por texto fica no começo da página, antes dos cards.
-        self.assertLess(content.index("Lançar por texto"), content.index('aria-label="Cartões"'))
+        self.assertNotContains(response, "Lançar por texto")
 
     def test_only_present_types_form_groups_and_users_are_isolated(self):
         other = get_user_model().objects.create_user(username="tipos-outro", password="qa-test-password")

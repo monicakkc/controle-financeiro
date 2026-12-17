@@ -1,7 +1,7 @@
 <aside class="sidebar">
   <a class="brand" href="{% url 'dashboard' %}"><span class="brand-mark">f</span><span>finanças<span class="brand-subtitle">pessoais</span></span></a>
   <nav aria-label="Navegação principal">
-    <a class="nav-cta" href="{% url 'dashboard' %}#lancar-por-texto"><span class="nav-icon" aria-hidden="true">＋</span>Lançar</a>
+    <a class="nav-cta" href="{% url 'movement_create' %}"><span class="nav-icon" aria-hidden="true">＋</span>Lançar</a>
     <a class="nav-link{% if request.resolver_match.url_name == 'dashboard' %} active{% endif %}"{% if request.resolver_match.url_name == 'dashboard' %} aria-current="page"{% endif %} href="{% url 'dashboard' %}"><span class="nav-icon">◷</span>Visão do mês</a>
 
     <details class="nav-group" {% if request.resolver_match.url_name in "movement_list movement_create movement_edit movement_history recurring_list recurring_create recurring_edit csv_import_list csv_import_create csv_import_map" %}open{% endif %}>

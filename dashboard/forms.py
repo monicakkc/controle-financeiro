@@ -305,19 +305,6 @@ class FinancialMovementForm(forms.ModelForm):
         return cleaned
 
 
-class ConversationEntryTextForm(forms.Form):
-    text = forms.CharField(
-        label="O que aconteceu ou está previsto?",
-        max_length=800,
-        widget=forms.Textarea(attrs={
-            "rows": 3,
-            "placeholder": "Ex.: Paguei R$ 84,90 no mercado hoje na conta Santander",
-            "autocomplete": "off",
-        }),
-        help_text="Nesta etapa, o texto é interpretado localmente no servidor. Nada é enviado a um serviço externo.",
-    )
-
-
 class MonthlyBudgetForm(forms.ModelForm):
     class Meta:
         model = MonthlyBudget

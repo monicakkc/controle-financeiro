@@ -25,16 +25,6 @@
       </form>
     </section>
 
-    <details class="ai-capture-panel collapsible-panel" id="lancar-por-texto" open>
-      <summary class="ai-capture-heading collapsible-heading"><div><p class="eyebrow accent">REGISTRO RÁPIDO</p><h2 id="ai-capture-title">Lançar por texto</h2><p>Escreva ou dite uma receita, despesa, transferência ou compra no cartão. Confira a prévia antes de salvar.</p></div><span class="ai-capture-mark" aria-hidden="true">✦</span></summary>
-      <form method="post" action="{% url 'conversation_entry' %}" class="ai-capture-form">{% csrf_token %}
-        <div class="form-field"><label class="sr-only" for="{{ conversation_form.text.id_for_label }}">{{ conversation_form.text.label }}</label>{{ conversation_form.text }}</div>
-        <div class="ai-capture-actions"><div class="voice-controls"><button class="secondary-button voice-button" id="voice-toggle" type="button" disabled aria-label="Ditar" title="Ditar">🎙</button><button class="secondary-button" id="voice-install" type="button" hidden>Baixar pacote pt-BR</button></div><button class="primary-button" type="submit">Revisar lançamento</button></div>
-        <p class="voice-status" id="voice-status" role="status" aria-live="polite">Toque no microfone e permita o acesso ao microfone deste dispositivo.</p>
-        <small class="ai-capture-privacy">O texto é interpretado no servidor da sua rede. O áudio é transcrito pelo reconhecimento de voz do navegador — no próprio aparelho se o pacote local pt-BR estiver baixado; caso contrário, pelo serviço de reconhecimento do navegador.</small>
-      </form>
-    </details>
-
     {% for group in account_groups %}
     <section class="account-type-section" aria-label="{{ group.label }}">
       <h2 class="account-type-heading">{{ group.label }}</h2>
@@ -78,11 +68,6 @@
     </section>
     {% endif %}
 
-    {% if last_conversation_action %}
-    <section class="panel" style="margin-bottom:16px"><div class="panel-heading"><div><h2>Último lançamento por texto</h2><p>{{ last_conversation_action.kind_label }}: {{ last_conversation_action.description }}</p></div><form method="post" action="{% url 'conversation_undo' %}">{% csrf_token %}<button class="icon-btn secondary-link danger-action" type="submit" aria-label="Desfazer" title="Desfazer">↩</button></form></div></section>
-    {% endif %}
-
-
     <section class="content-grid">
       <article class="panel chart-panel">
         <div class="panel-heading"><div><h2>Contas e saldos</h2><p>Saldo atual e saldo ao fim de {{ period_label }}</p></div><a class="icon-btn text-link" href="{% url 'account_list' %}" aria-label="Gerenciar contas" title="Gerenciar contas">⚙</a></div>
@@ -122,5 +107,4 @@
     <footer class="page-footer">Organização Financeira Pessoal <span>·</span> Uma etapa de cada vez</footer>
   </main>
 </div>
-<script src="{% static 'js/conversation_voice.js' %}?v=20261217" defer></script>
 {% endblock %}

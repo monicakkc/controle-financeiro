@@ -19,7 +19,7 @@
   <nav class="mobile-tabbar" aria-label="Navegação rápida">
     <a href="{% url 'dashboard' %}"{% if request.resolver_match.url_name == 'dashboard' %} class="active" aria-current="page"{% endif %}><span aria-hidden="true">◷</span>Início</a>
     <a href="{% url 'movement_list' %}"{% if request.resolver_match.url_name in "movement_list movement_create movement_edit movement_history" %} class="active" aria-current="page"{% endif %}><span aria-hidden="true">↕</span>Lançamentos</a>
-    <a class="tab-cta" href="{% url 'dashboard' %}#lancar-por-texto" aria-label="Lançar lançamento">＋</a>
+    <a class="tab-cta" href="{% url 'movement_create' %}" aria-label="Lançar lançamento">＋</a>
     <a href="{% url 'card_transaction_list' %}"{% if request.resolver_match.url_name in "card_transaction_list card_transaction_create card_transaction_edit card_invoice_list" %} class="active" aria-current="page"{% endif %}><span aria-hidden="true">▣</span>Cartões</a>
     <button type="button" data-nav-toggle aria-expanded="false"><span aria-hidden="true">☰</span>Mais</button>
   </nav>
@@ -69,15 +69,9 @@
 
       // Painéis recolhíveis: fechados no celular (números primeiro), abertos no desktop.
       const collapsibles = document.querySelectorAll("details.collapsible-panel");
-      if (window.matchMedia("(max-width: 700px)").matches && !location.hash.includes("lancar-por-texto")) {
+      if (window.matchMedia("(max-width: 700px)").matches) {
         collapsibles.forEach((panel) => panel.removeAttribute("open"));
       }
-      document.querySelectorAll('a[href$="#lancar-por-texto"]').forEach((link) => {
-        link.addEventListener("click", () => {
-          const target = document.getElementById("lancar-por-texto");
-          if (target) target.setAttribute("open", "");
-        });
-      });
 
       // Botão "Mais" da barra inferior abre/fecha a mesma gaveta do menu.
       document.querySelectorAll("[data-nav-toggle]").forEach((button) => {

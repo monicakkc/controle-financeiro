@@ -12,10 +12,9 @@
 - Testes: `dashboard/tests/test_account_type_groups.py` (6).
 - Correção de teste pré-existente: `test_accessibility_markup_is_present` segue o redirect da lista de movimentações sem parâmetros para o mês corrente.
 
-### Adicionado
+### Removido
 
-- **Ditado com botão de microfone e pedido de permissão:** o botão de ditar virou um botão‑microfone (ícone, com `aria-label`), habilitado sempre que o navegador tem reconhecimento de voz; o clique pede a permissão do microfone do dispositivo (`getUserMedia`, com mensagens para negar/sem microfone/permitir nas configurações do site) antes de iniciar a transcrição. O pacote local pt-BR (`processLocally`) virou opcional — sem ele, usa o reconhecimento padrão do navegador, com aviso na tela. O painel “Lançar por texto” foi movido para o começo da Visão do mês, logo abaixo do título/seletor de mês. O mesmo botão de microfone foi adicionado à página `/conversa/`.
-- **Lançar por texto flexível (Fases A+B+C):** compra no cartão é reconhecida com qualquer verbo de despesa quando a frase menciona “cartão”/“crédito” (paguei/gastei/parcelei/passei), marca de cartão sem a palavra “cartão” também roteia para o cartão salvo quando há “conta/débito” explícito; conta/cartão/categoria casam por tokens distintivos (nome parcial) com sugestões na prévia; conversão movimentação ⇄ compra no cartão direto da prévia. Verbos sinônimos e infinitivo com data futura (“pagar … dia 20”), valores com ponto decimal, “reais e centavos” e por extenso simples, datas “dia 15 de janeiro”, dia de semana e “mês que vem dia 10”. Categoria sugerida por palavra-chave e por histórico, memorizada ao confirmar (mesma memória da importação); descrição limpa extraída da frase; exemplos clicáveis na tela de lançamento. Testes: `dashboard/tests/test_conversation_parser.py` (18).
+- **Lançar por texto e ditado por voz removidos a pedido:** o painel da Visão do mês, a página `/conversa/`, o parser de linguagem natural, o “Desfazer” do último lançamento por texto e todo o ditado (botão de microfone, gravação `MediaRecorder`, endpoint de transcrição Whisper e dependências) foram removidos do sistema. Os atalhos “+ Lançar” (menu e barra inferior mobile) agora apontam para o formulário de nova movimentação. Lançamentos seguem pelos formulários estruturados, pelo orçamento e pela importação de extratos, sem alteração nos demais fluxos.
 
 ### Corrigido
 

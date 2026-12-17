@@ -18,12 +18,6 @@ A tela inicial funciona como um resumo do seu momento financeiro:
 
 Dá para navegar entre meses e comparar o que foi planejado com o que realmente aconteceu.
 
-## Lançar por texto
-
-Você escreve (ou dita) do jeito que fala — por exemplo, *"paguei 87,50 no mercado hoje no cartão Nubank"* ou *"gastei 200 no crédito em 3x ontem"* — e o sistema monta uma **prévia do lançamento** com valor, data, tipo e categoria sugerida. Compras com a palavra “cartão”/“crédito” vão para o cartão independentemente do verbo; conta, cartão e categoria são localizados também por nome parcial, e a prévia oferece correção rápida (botões de sugestão e conversão entre conta e cartão) nos campos de baixa confiança.
-
-Nada é gravado sem a sua confirmação: você revisa, ajusta o que quiser e só então salva. O reconhecimento acontece dentro da sua própria máquina, sem enviar seus dados para serviços externos.
-
 ## Movimentações
 
 O coração do sistema: cada entrada e saída de dinheiro, com:
@@ -149,7 +143,7 @@ passo completo está em [`docs/DEMO_VERCEL.md`](docs/DEMO_VERCEL.md).
 2. Cadastre suas **contas** (onde o dinheiro está).
 3. Revise as **categorias** e ajuste às suas.
 4. Monte o **orçamento** do mês.
-5. Comece a lançar: pelo formulário, pelo **Lançar por texto** ou importando o extrato do banco.
+5. Comece a lançar: pelo formulário ou importando o extrato do banco.
 
 Não há dados de exemplo: o sistema começa vazio e mostra apenas o que você registrar.
 

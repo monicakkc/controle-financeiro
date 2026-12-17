@@ -315,28 +315,6 @@ class AccountAuditAndEditingTests(QACorrecoesBase):
         self.assertFalse(get_user_model().objects.filter(username="qa-apagar").exists())
 
 
-class ConversationUndoPersistenceTests(QACorrecoesBase):
-    """F07: Desfazer continua disponível em uma nova sessão."""
-
-    def test_dashboard_shows_undo_from_database_after_new_login(self):
-        movement = FinancialMovement.objects.create(
-            user=self.user, description="QA gasto pelo texto", amount=Decimal("15.00"),
-            movement_type=FinancialMovement.MovementType.EXPENSE,
-            status=FinancialMovement.Status.CONFIRMED, source=FinancialMovement.Source.CONVERSATION,
-            competence_date=self.today, settlement_date=self.today,
-            account=self.account, category=self.expense_category,
-        )
-        other_client = Client()
-        other_client.force_login(self.user)
-        response = other_client.get(reverse("dashboard"))
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "QA gasto pelo texto")
-
-        other_client.post(reverse("conversation_undo"))
-        movement.refresh_from_db()
-        self.assertEqual(movement.status, FinancialMovement.Status.CANCELLED)
-
-
 class PeriodAndNotFoundTests(QACorrecoesBase):
     """F08/F09: percentual com base negativa e período inválido avisado."""
 

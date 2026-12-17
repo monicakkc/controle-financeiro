@@ -53,13 +53,13 @@ class Phase5TemplateTests(TestCase):
         self.assertContains(response, "R$ 3.500,00")
         self.assertNotContains(response, "3500.00")
 
-    def test_resource_was_renamed_to_text_entry(self):
+    def test_text_entry_feature_was_removed(self):
         response = self.client.get(reverse("dashboard"))
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Lançar por texto")
-        self.assertContains(response, 'id="lancar-por-texto"')
-        self.assertNotContains(response, "Lançar por IA")
+        self.assertNotContains(response, "Lançar por texto")
+        self.assertNotContains(response, 'id="lancar-por-texto"')
+        self.assertNotContains(response, 'id="voice-toggle"')
 
     def test_accessibility_markup_is_present(self):
         account = FinancialAccount.objects.create(
