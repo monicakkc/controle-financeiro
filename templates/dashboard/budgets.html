@@ -5,7 +5,7 @@
 <div class="app-shell">
   {% include "partials/sidebar.html" %}
   <main class="main-content">
-    <header class="topbar"><span class="eyebrow">SEU ESPAÇO FINANCEIRO</span><div class="user-chip"><span class="avatar">{{ request.user.username|first|upper }}</span><span>{{ request.user.username }}</span></div></header>
+    {% include "partials/topbar.html" %}
     <section class="welcome-row"><div><p class="eyebrow accent">PLANEJAR E ACOMPANHAR</p><h1>Orçamento mensal</h1><p class="welcome-copy">Compare o valor planejado por categoria com o realizado no mês.</p></div><div class="budget-actions"><a class="primary-link" href="{% url 'budget_create' %}?mes={{ period_month }}&ano={{ period_year }}">＋ Novo plano</a>{% if period_open %}<form method="post" action="{% url 'budget_copy_previous' %}">{% csrf_token %}<input type="hidden" name="mes" value="{{ period_month }}"><input type="hidden" name="ano" value="{{ period_year }}"><button class="secondary-link" type="submit">Copiar mês anterior</button></form>{% endif %}<a class="secondary-link" href="{% url 'budget_recurrence_list' %}">Recorrências</a></div></section>
     <form class="period-filter" method="get" aria-label="Selecionar período do orçamento">
       <label for="budget-month">Mês</label><select id="budget-month" name="mes">{% for number, label in months %}<option value="{{ number }}"{% if number == period_month %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>

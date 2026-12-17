@@ -19,6 +19,7 @@
 ### Corrigido
 
 - **Proxy no compose:** o serviço `proxy` passou a buildar a imagem customizada (`Dockerfile.caddy`, com o plugin DuckDNS) e a receber `DUCKDNS_TOKEN` do `.env`. Antes, a imagem customizada era montada manualmente na VM e um `docker compose up` que recriasse o proxy com a imagem stock `caddy:2-alpine` derrubava o HTTPS (módulo `dns.providers.duckdns` não registrado / token ausente) — foi o que aconteceu no deploy desta rodada e foi corrigido na própria VM. `.env.example` documenta a variável.
+- **Auditoria ponytail (correções):** evolução de saldo pré-carrega o histórico uma vez em vez de varrer todos os lançamentos 12× por abertura de Gráficos (`balance_evolution`); badge de pendências com cache de 60 s por usuário em produção; destino usual do orçamento olha só os últimos 180 dias em vez do histórico inteiro; helpers únicos para o período e a criação de movimentação do “lançar realizado” do orçamento; topbar virou um partial só (46 templates passaram a incluí-lo, a Visão do mês mantém a sua com a data); `psycopg` saiu da imagem da VM (foi para `requirements-demo.txt`, só a demo Vercel instala); novo `prune-docker.sh` para liberar disco de imagens não usadas nos deploys.
 
 ### Validação na VM (2026-12-16)
 

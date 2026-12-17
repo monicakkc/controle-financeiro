@@ -1,0 +1,3 @@
+# Driver Postgres usado somente na demo pública (Vercel/Neon).
+# A VM doméstica usa MySQL (requirements-mysql.txt) e não instala este arquivo.
+psycopg[binary]>=3.2,<4

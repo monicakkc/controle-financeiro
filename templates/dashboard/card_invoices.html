@@ -5,7 +5,7 @@
 <div class="app-shell">
   {% include "partials/sidebar.html" %}
   <main class="main-content">
-    <header class="topbar"><span class="eyebrow">SEU ESPAÇO FINANCEIRO</span><div class="user-chip"><span class="avatar">{{ request.user.username|first|upper }}</span><span>{{ request.user.username }}</span></div></header>
+    {% include "partials/topbar.html" %}
     <section class="welcome-row"><div><p class="eyebrow accent">CARTÕES</p><h1>Faturas do cartão</h1><p class="welcome-copy">Compras agrupadas pelo fechamento e vencimento configurados em cada cartão.</p></div><a class="primary-link" href="{% url 'card_transaction_create' %}">＋ Nova compra ou previsão</a></section>
     <form class="period-filter" method="get" aria-label="Selecionar mês de vencimento">
       <label for="month">Mês do vencimento</label><select id="month" name="mes">{% for number,label in months %}<option value="{{ number }}"{% if number == period_month %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>

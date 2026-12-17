@@ -5,7 +5,7 @@
 <div class="app-shell">
   {% include "partials/sidebar.html" %}
   <main class="main-content">
-    <header class="topbar"><span class="eyebrow">SEU ESPAÇO FINANCEIRO</span><div class="user-chip"><span class="avatar">{{ request.user.username|first|upper }}</span><span>{{ request.user.username }}</span></div></header>
+    {% include "partials/topbar.html" %}
     <section class="welcome-row"><div><p class="eyebrow accent">ORGANIZAR</p><h1>Recorrências</h1><p class="welcome-copy">Aluguel, salário e contas fixas geram previsões mensais automaticamente — sem relançar todo mês.</p></div><a class="primary-link" href="{% url 'recurring_create' %}">＋ Nova recorrência</a></section>
 
     <form class="period-filter" method="post" action="{% url 'recurring_generate_month' %}" aria-label="Gerar previsões de um mês">

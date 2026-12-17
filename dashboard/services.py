@@ -1,6 +1,8 @@
 from datetime import date, timedelta
 from decimal import Decimal
 
+from django.conf import settings
+from django.core.cache import cache
 from django.db.models import Sum
 from django.urls import reverse
 from django.utils import timezone
@@ -29,19 +31,23 @@ def _total(queryset):
     return queryset.aggregate(total=Sum("amount"))["total"] or ZERO
 
 
-def _balances_as_of(user, accounts, as_of):
+def _balances_as_of(user, accounts, as_of, _movements=None, _payments=None, _prepaid_loads=None):
+    # Listas pré-carregadas (ex.: balance_evolution) são filtradas por as_of
+    # aqui dentro; sem elas, cada chamada consulta o banco como antes.
     balances = {
         account.pk: (account.opening_balance if account.opening_date <= as_of else ZERO)
         for account in accounts
     }
     accounts_by_id = {account.pk: account for account in accounts}
-    movements = FinancialMovement.objects.filter(
+    movements = _movements if _movements is not None else FinancialMovement.objects.filter(
         user=user,
         status__in=POSTED_STATUSES,
         settlement_date__isnull=False,
         settlement_date__lte=as_of,
     ).select_related("account", "destination_account")
-    for movement in movements.iterator():
+    for movement in movements:
+        if movement.settlement_date > as_of:
+            continue
         account = accounts_by_id.get(movement.account_id)
         if account and movement.settlement_date > account.opening_date:
             if movement.movement_type in (FinancialMovement.MovementType.INCOME, FinancialMovement.MovementType.REFUND):
@@ -62,21 +68,25 @@ def _balances_as_of(user, accounts, as_of):
         ):
             balances[destination.pk] += movement.amount
 
-    payments = CardInvoicePayment.objects.filter(
+    payments = _payments if _payments is not None else CardInvoicePayment.objects.filter(
         user=user, is_cancelled=False, paid_date__lte=as_of
     ).select_related("account")
-    for payment in payments.iterator():
+    for payment in payments:
+        if payment.paid_date > as_of:
+            continue
         account = accounts_by_id.get(payment.account_id)
         if account and payment.paid_date > account.opening_date:
             balances[account.pk] -= payment.amount
-    prepaid_loads = PrepaidCardEntry.objects.filter(
+    prepaid_loads = _prepaid_loads if _prepaid_loads is not None else PrepaidCardEntry.objects.filter(
         user=user,
         entry_type=PrepaidCardEntry.EntryType.LOAD,
         status=PrepaidCardEntry.Status.CONFIRMED,
         event_date__lte=as_of,
         account_id__in=list(accounts_by_id),
     ).select_related("account")
-    for load in prepaid_loads.iterator():
+    for load in prepaid_loads:
+        if load.event_date > as_of:
+            continue
         if load.account_id in balances and load.event_date > load.account.opening_date:
             balances[load.account_id] -= load.amount
     return balances
@@ -491,8 +501,12 @@ def monthly_budget_snapshot(user, year, month, as_of=None):
     planned_mov_dest = _destinations(
         {"category_id": r["category_id"], "key": (r["account_id"], r["account__name"])} for r in planned_movements
     )
+    # shortcut: destino usual olha só os últimos 180 dias (volume pessoal),
+    # quando o histórico crescer a ponto de pesar, agregar no banco.
+    _history_since = start - timedelta(days=180)
     hist_movements = FinancialMovement.objects.filter(
         user=user, category_id__in=row_category_ids, account__isnull=False,
+        competence_date__gte=_history_since,
     ).values("category_id", "account_id", "account__name")
     hist_mov_dest = _destinations(
         {"category_id": r["category_id"], "key": (r["account_id"], r["account__name"])} for r in hist_movements
@@ -531,7 +545,7 @@ def monthly_budget_snapshot(user, year, month, as_of=None):
         realized_account_by_category.setdefault(movement.category_id, movement)
 
     hist_cards = CardTransaction.objects.filter(
-        user=user, category_id__in=row_category_ids,
+        user=user, category_id__in=row_category_ids, purchase_date__gte=_history_since,
     ).values("category_id", "card__name", "card_id")
     hist_card_dest = _destinations(
         {"category_id": r["category_id"], "key": (r["card_id"], r["card__name"])}
@@ -1038,16 +1052,27 @@ def upcoming_obligations(user, as_of=None, days=30):
 def pending_summary(user, as_of=None, days=30):
     """Contador leve para menu/painel (sem os snapshots agregados de alerta)."""
     as_of = as_of or timezone.localdate()
-    horizon = as_of + timedelta(days=_clamp_days(days))
+    days = _clamp_days(days)
+    # Cache curto só em produção: o badge aparece em toda página autenticada.
+    cache_key = None
+    if not settings.TESTING:
+        cache_key = f"pending_summary:{user.pk}:{as_of.isoformat()}:{days}"
+        cached = cache.get(cache_key)
+        if cached is not None:
+            return cached
+    horizon = as_of + timedelta(days=days)
     entries = _pending_entries(user, as_of, horizon)
     overdue = [e for e in entries if e["alert"] == "overdue"]
-    return {
+    result = {
         "count": len(entries),
         "overdue_count": len(overdue),
         "overdue_total": sum((e["amount"] for e in overdue if e["direction"] == "out"), ZERO),
         "payable_total": sum((e["amount"] for e in entries if e["direction"] == "out"), ZERO),
         "receivable_total": sum((e["amount"] for e in entries if e["direction"] == "in"), ZERO),
     }
+    if cache_key:
+        cache.set(cache_key, result, 60)
+    return result
 
 
 def account_reconciliation(user, as_of=None):
@@ -1343,10 +1368,32 @@ def balance_evolution(user, year, month, months=12, account=None):
         accounts = [account]
     else:
         accounts = list(FinancialAccount.objects.filter(user=user, is_active=True).order_by("name"))
+    periods = _months_ending(year, month, months)
+    last_end = _next_month_start(periods[-1][0], periods[-1][1]) - timedelta(days=1) if periods else None
+    # Carrega o histórico uma vez e reaproveita nos 12 meses (antes: 12 varreduras).
+    preloaded_movements = []
+    preloaded_payments = []
+    preloaded_loads = []
+    if last_end is not None:
+        preloaded_movements = list(FinancialMovement.objects.filter(
+            user=user, status__in=POSTED_STATUSES,
+            settlement_date__isnull=False, settlement_date__lte=last_end,
+        ).select_related("account", "destination_account"))
+        preloaded_payments = list(CardInvoicePayment.objects.filter(
+            user=user, is_cancelled=False, paid_date__lte=last_end,
+        ).select_related("account"))
+        preloaded_loads = list(PrepaidCardEntry.objects.filter(
+            user=user, entry_type=PrepaidCardEntry.EntryType.LOAD,
+            status=PrepaidCardEntry.Status.CONFIRMED, event_date__lte=last_end,
+            account_id__in=[account.pk for account in accounts],
+        ).select_related("account"))
     rows = []
-    for period_year, period_month in _months_ending(year, month, months):
+    for period_year, period_month in periods:
         month_end = _next_month_start(period_year, period_month) - timedelta(days=1)
-        balances = _balances_as_of(user, accounts, month_end)
+        balances = _balances_as_of(
+            user, accounts, month_end,
+            _movements=preloaded_movements, _payments=preloaded_payments, _prepaid_loads=preloaded_loads,
+        )
         rows.append({
             "year": period_year,
             "month": period_month,

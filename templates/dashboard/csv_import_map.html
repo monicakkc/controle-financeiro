@@ -5,7 +5,7 @@
 <div class="app-shell">
   {% include "partials/sidebar.html" %}
   <main class="main-content">
-    <header class="topbar"><span class="eyebrow">SEU ESPAÇO FINANCEIRO</span><div class="user-chip"><span class="avatar">{{ request.user.username|first|upper }}</span><span>{{ request.user.username }}</span></div></header>
+    {% include "partials/topbar.html" %}
     <section class="welcome-row"><div><p class="eyebrow accent">IMPORTAR · REVISAR</p><h1>{{ batch.file_name }}</h1><p class="welcome-copy">{{ batch.get_file_format_display }} · Conta: {{ batch.account.name }} · {{ batch.row_count }} linha(s)</p>{% if batch.file_format == 'csv' and batch.header_row_number > 1 %}<p class="welcome-copy">Cabeçalho identificado na linha {{ batch.header_row_number }}; as linhas anteriores foram ignoradas.</p>{% endif %}</div><a class="secondary-link" href="{% url 'csv_import_list' %}">Voltar às importações</a></section>
     <ol class="steps-indicator" aria-label="Etapas da importação"><li>1 · Arquivo</li><li{% if not preview %} class="active" aria-current="step"{% endif %}>2 · Mapear colunas</li><li{% if preview %} class="active" aria-current="step"{% endif %}>3 · Revisar e confirmar</li></ol>
     <section class="panel form-panel"><h2>Mapear colunas e valores</h2><form method="post" novalidate>{% csrf_token %}{{ form.non_field_errors }}

@@ -107,5 +107,13 @@ class SecurityConfigTests(unittest.TestCase):
         self.assertIn("ENABLE_ADMIN=false", self.env_example)
 
 
+class PruneScriptTests(unittest.TestCase):
+    def test_prune_only_removes_unused_images(self):
+        script = read_script("prune-docker.sh")
+        self.assertIn("docker image prune -f", script)
+        self.assertNotIn("image prune -a", script)
+        self.assertNotIn("system prune", script)
+
+
 if __name__ == "__main__":
     unittest.main()

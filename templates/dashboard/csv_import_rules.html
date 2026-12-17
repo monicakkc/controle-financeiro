@@ -4,7 +4,7 @@
 <div class="app-shell">
   {% include "partials/sidebar.html" %}
   <main class="main-content">
-    <header class="topbar"><span class="eyebrow">SEU ESPAÇO FINANCEIRO</span><div class="user-chip"><span class="avatar">{{ request.user.username|first|upper }}</span><span>{{ request.user.username }}</span></div></header>
+    {% include "partials/topbar.html" %}
     <section class="welcome-row"><div><p class="eyebrow accent">IMPORTAR · APRENDER</p><h1>Memória de categorias</h1><p class="welcome-copy">Regras exatas por descrição e tipo de movimento. Você pode alterar ou remover qualquer sugestão.</p></div><div><a class="secondary-link" href="{% url 'csv_import_list' %}">Voltar às importações</a> <a class="primary-link" href="{% url 'csv_import_rule_create' %}">＋ Nova regra</a></div></section>
     <section class="panel table-panel">
       {% if rules %}<div class="table-scroll"><table><caption class="sr-only">Memória de categorias</caption><thead><tr><th scope="col">Tipo</th><th scope="col">Descrição normalizada</th><th scope="col">Categoria detalhada</th><th scope="col">Usos</th><th scope="col">Último uso</th><th scope="col">Ações</th></tr></thead><tbody>

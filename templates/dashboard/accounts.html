@@ -5,7 +5,7 @@
 <div class="app-shell">
   {% include "partials/sidebar.html" %}
   <main class="main-content">
-    <header class="topbar"><span class="eyebrow">SEU ESPAÇO FINANCEIRO</span><div class="user-chip"><span class="avatar">{{ request.user.username|first|upper }}</span><span>{{ request.user.username }}</span></div></header>
+    {% include "partials/topbar.html" %}
     <section class="welcome-row"><div><p class="eyebrow accent">CADASTROS</p><h1>Contas</h1><p class="welcome-copy">Cadastre contas correntes, contas de aplicação, dinheiro em espécie ou cartões pré-pagos.</p></div><a class="primary-link" href="{% url 'account_create' %}">＋ Nova conta</a></section>
     <section class="panel table-panel">
       {% if accounts %}

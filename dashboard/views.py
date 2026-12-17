@@ -1314,6 +1314,47 @@ def _purchase_has_closed_invoice(purchase):
     ).exists()
 
 
+def _budget_launch_period(request):
+    """(month, year, amount, competence, query) ou (None, redirect de erro)."""
+    try:
+        month = int(request.POST.get("budget_month", ""))
+        year = int(request.POST.get("budget_year", ""))
+        amount = Decimal(request.POST.get("amount", ""))
+        competence = date.fromisoformat(request.POST.get("competence_date", ""))
+    except Exception:
+        messages.error(request, "Confira os dados e tente de novo.")
+        return None, redirect("budget_list")
+    query = urlencode({"mes": month, "ano": year})
+    if amount <= 0 or (competence.year, competence.month) != (year, month):
+        messages.error(request, "Valor e data precisam estar dentro do mês do orçamento.")
+        return None, redirect(f"{reverse('budget_list')}?{query}")
+    return (month, year, amount, competence, query), None
+
+
+def _create_budget_launch_movement(request, *, category, account, description, amount, competence, movement_type):
+    with transaction.atomic():
+        movement = FinancialMovement.objects.create(
+            user=request.user,
+            description=description,
+            amount=amount,
+            movement_type=movement_type,
+            status=FinancialMovement.Status.CONFIRMED,
+            competence_date=competence,
+            settlement_date=competence,
+            account=account,
+            category=category,
+            external_source="budget_launch",
+            external_reference=f"{category.pk}:{competence.year}-{competence.month}:{account.pk}",
+        )
+        FinancialMovementAudit.objects.create(
+            user=request.user,
+            movement=movement,
+            action=FinancialMovementAudit.Action.CREATED,
+            after=movement_snapshot(movement),
+        )
+    return movement
+
+
 @login_required
 @require_POST
 def budget_launch_card_purchase(request, purchase_id):
@@ -1340,43 +1381,19 @@ def budget_launch_account_movement(request):
     conta: grava a movimentação já realizada, sem abrir o formulário completo."""
     category = get_object_or_404(Category, user=request.user, pk=request.POST.get("category", ""))
     account = get_object_or_404(FinancialAccount, user=request.user, pk=request.POST.get("account", ""))
-    try:
-        month = int(request.POST.get("budget_month", ""))
-        year = int(request.POST.get("budget_year", ""))
-        amount = Decimal(request.POST.get("amount", ""))
-        competence = date.fromisoformat(request.POST.get("competence_date", ""))
-    except Exception:
-        messages.error(request, "Confira os dados e tente de novo.")
-        return redirect("budget_list")
-    query = urlencode({"mes": month, "ano": year})
-    if amount <= 0 or (competence.year, competence.month) != (year, month):
-        messages.error(request, "Valor e data precisam estar dentro do mês do orçamento.")
-        return redirect(f"{reverse('budget_list')}?{query}")
+    params, error_response = _budget_launch_period(request)
+    if error_response:
+        return error_response
+    month, year, amount, competence, query = params
     description = " ".join(request.POST.get("description", "").split())[:240] or category.name
     movement_type = (
         FinancialMovement.MovementType.INCOME if category.kind == Category.Kind.INCOME
         else FinancialMovement.MovementType.EXPENSE
     )
-    with transaction.atomic():
-        movement = FinancialMovement.objects.create(
-            user=request.user,
-            description=description,
-            amount=amount,
-            movement_type=movement_type,
-            status=FinancialMovement.Status.CONFIRMED,
-            competence_date=competence,
-            settlement_date=competence,
-            account=account,
-            category=category,
-            external_source="budget_launch",
-            external_reference=f"{category.pk}:{year}-{month}:{account.pk}",
-        )
-        FinancialMovementAudit.objects.create(
-            user=request.user,
-            movement=movement,
-            action=FinancialMovementAudit.Action.CREATED,
-            after=movement_snapshot(movement),
-        )
+    _create_budget_launch_movement(
+        request, category=category, account=account, description=description,
+        amount=amount, competence=competence, movement_type=movement_type,
+    )
     messages.success(
         request,
         f"Lançamento realizado registrado na conta {account.name}: {description}.",
@@ -1391,18 +1408,10 @@ def budget_launch_realized(request):
     (conta ou cartão) decide se grava movimentação bancária ou se marca/cria
     a compra no cartão — nunca os dois."""
     category = get_object_or_404(Category, user=request.user, pk=request.POST.get("category", ""))
-    try:
-        month = int(request.POST.get("budget_month", ""))
-        year = int(request.POST.get("budget_year", ""))
-        amount = Decimal(request.POST.get("amount", ""))
-        competence = date.fromisoformat(request.POST.get("competence_date", ""))
-    except Exception:
-        messages.error(request, "Confira os dados e tente de novo.")
-        return redirect("budget_list")
-    query = urlencode({"mes": month, "ano": year})
-    if amount <= 0 or (competence.year, competence.month) != (year, month):
-        messages.error(request, "Valor e data precisam estar dentro do mês do orçamento.")
-        return redirect(f"{reverse('budget_list')}?{query}")
+    params, error_response = _budget_launch_period(request)
+    if error_response:
+        return error_response
+    month, year, amount, competence, query = params
     if category.kind != Category.Kind.EXPENSE:
         messages.error(request, "O lançamento realizado pelo orçamento vale para categorias de despesa.")
         return redirect(f"{reverse('budget_list')}?{query}")
@@ -1421,20 +1430,11 @@ def budget_launch_realized(request):
         if already:
             messages.error(request, "Este lançamento já está como realizado nesta conta neste mês.")
             return redirect(f"{reverse('budget_list')}?{query}")
-        with transaction.atomic():
-            movement = FinancialMovement.objects.create(
-                user=request.user, description=description, amount=amount,
-                movement_type=FinancialMovement.MovementType.EXPENSE,
-                status=FinancialMovement.Status.CONFIRMED,
-                competence_date=competence, settlement_date=competence,
-                account=account, category=category,
-                external_source="budget_launch", external_reference=external_reference,
-            )
-            FinancialMovementAudit.objects.create(
-                user=request.user, movement=movement,
-                action=FinancialMovementAudit.Action.CREATED,
-                after=movement_snapshot(movement),
-            )
+        _create_budget_launch_movement(
+            request, category=category, account=account, description=description,
+            amount=amount, competence=competence,
+            movement_type=FinancialMovement.MovementType.EXPENSE,
+        )
         messages.success(request, f"Lançamento realizado registrado na conta {account.name}: {description}.")
         return redirect(f"{reverse('budget_list')}?{query}")
 

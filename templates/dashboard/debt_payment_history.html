@@ -5,7 +5,7 @@
 <div class="app-shell">
   {% include "partials/sidebar.html" %}
   <main class="main-content">
-    <header class="topbar"><span class="eyebrow">SEU ESPAÇO FINANCEIRO</span><div class="user-chip"><span class="avatar">{{ request.user.username|first|upper }}</span><span>{{ request.user.username }}</span></div></header>
+    {% include "partials/topbar.html" %}
     <section class="welcome-row"><div><p class="eyebrow accent">{{ payment.debt.name }}</p><h1>Histórico do pagamento</h1><p class="welcome-copy"><span{% if payment.status != 'cancelled' %} class="expense-value"{% endif %}>R$ {{ payment.amount|brl }}</span> · {{ payment.date|date:"d/m/Y" }}</p></div><a class="secondary-link" href="{% url 'debt_list' %}">Voltar às dívidas</a></section>
     <section class="panel history-panel"><ul class="history-list">{% for entry in entries %}<li><div class="history-heading"><strong>{{ entry.get_action_display }}</strong><time>{{ entry.created_at|date:"d/m/Y H:i" }}</time></div><details><summary>Ver dados registrados</summary><dl>{% if entry.before %}<div><dt>Antes</dt><dd>{{ entry.before }}</dd></div>{% endif %}{% if entry.after %}<div><dt>Depois</dt><dd>{{ entry.after }}</dd></div>{% endif %}</dl></details></li>{% empty %}<li>Nenhuma alteração registrada.</li>{% endfor %}</ul></section>
   </main>

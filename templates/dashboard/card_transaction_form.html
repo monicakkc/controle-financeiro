@@ -4,7 +4,7 @@
 <div class="app-shell">
   {% include "partials/sidebar.html" %}
   <main class="main-content">
-    <header class="topbar"><span class="eyebrow">SEU ESPAÇO FINANCEIRO</span><div class="user-chip"><span class="avatar">{{ request.user.username|first|upper }}</span><span>{{ request.user.username }}</span></div></header>
+    {% include "partials/topbar.html" %}
     <section class="welcome-row"><div><p class="eyebrow accent">CARTÕES · COMPRAS</p><h1>{% if editing %}Editar compra ou previsão{% else %}Nova compra ou previsão{% endif %}</h1><p class="welcome-copy">Informe o valor total e o número de parcelas. Compras realizadas confirmam todas as parcelas no dia da compra; compras futuras permanecem como previsão.</p></div></section>
     {% if not has_cards %}<div class="data-warning card-account-note"><strong>Cadastre primeiro um cartão de crédito</strong><span>Cartão pré-pago ainda não aceita compras nesta etapa.</span><a class="text-link" href="{% url 'payment_card_create' %}">Cadastrar cartão</a></div>{% endif %}
     {% if not has_categories %}<div class="data-warning card-account-note"><strong>Cadastre uma categoria de despesa</strong><span>As compras de cartão entram no orçamento pela categoria.</span><a class="text-link" href="{% url 'category_create' %}">Cadastrar categoria</a></div>{% endif %}

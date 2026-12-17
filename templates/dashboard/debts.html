@@ -5,7 +5,7 @@
 <div class="app-shell">
   {% include "partials/sidebar.html" %}
   <main class="main-content">
-    <header class="topbar"><span class="eyebrow">SEU ESPAÇO FINANCEIRO</span><div class="user-chip"><span class="avatar">{{ request.user.username|first|upper }}</span><span>{{ request.user.username }}</span></div></header>
+    {% include "partials/topbar.html" %}
     <section class="welcome-row"><div><p class="eyebrow accent">ACOMPANHAR · ORGANIZAR</p><h1>Dívidas</h1><p class="welcome-copy">Registre o saldo e as condições informadas pelo credor.</p></div><a class="primary-link" href="{% url 'debt_create' %}">＋ Nova dívida</a></section>
     <section class="summary-grid report-summary-grid" aria-label="Resumo das dívidas ativas">
       <article class="summary-card"><div class="card-heading"><span>Saldo informado manualmente</span><span class="card-symbol burgundy">◉</span></div><strong>R$ {{ active_total|brl }}</strong><span class="card-foot">Não inclui compras parceladas no cartão abaixo</span></article>

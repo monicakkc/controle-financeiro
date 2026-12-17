@@ -4,7 +4,7 @@
 <div class="app-shell">
   {% include "partials/sidebar.html" %}
   <main class="main-content">
-    <header class="topbar"><span class="eyebrow">SEU ESPAÇO FINANCEIRO</span><div class="user-chip"><span class="avatar">{{ request.user.username|first|upper }}</span><span>{{ request.user.username }}</span></div></header>
+    {% include "partials/topbar.html" %}
     <section class="welcome-row"><div><p class="eyebrow accent">CADASTROS</p><h1>Categorias</h1><p class="welcome-copy">Organize receitas e despesas em categorias e subcategorias.</p></div><a class="primary-link" href="{% url 'category_create' %}">＋ Nova categoria</a></section>
     <section class="panel table-panel">
       {% if categories %}

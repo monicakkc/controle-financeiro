@@ -5,7 +5,7 @@
 <div class="app-shell">
   {% include "partials/sidebar.html" %}
   <main class="main-content">
-    <header class="topbar"><span class="eyebrow">SEU ESPAÇO FINANCEIRO</span><div class="user-chip"><span class="avatar">{{ request.user.username|first|upper }}</span><span>{{ request.user.username }}</span></div></header>
+    {% include "partials/topbar.html" %}
     <section class="welcome-row"><div><p class="eyebrow accent">REGISTROS</p><h1>Movimentações</h1><p class="welcome-copy">Receitas, despesas e transferências entre suas contas.</p></div><a class="primary-link" href="{% url 'movement_create' %}">＋ Nova movimentação</a></section>
 
     <details class="movement-filters"{% if has_active_filters %} open{% endif %}>

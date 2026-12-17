@@ -4,7 +4,7 @@
 <div class="app-shell">
   {% include "partials/sidebar.html" %}
   <main class="main-content">
-    <header class="topbar"><span class="eyebrow">SEU ESPAÇO FINANCEIRO</span><div class="user-chip"><span class="avatar">{{ request.user.username|first|upper }}</span><span>{{ request.user.username }}</span></div></header>
+    {% include "partials/topbar.html" %}
     <section class="welcome-row"><div><p class="eyebrow accent">ORGANIZAR · RECORRÊNCIAS</p><h1>{% if editing %}Editar recorrência{% else %}Nova recorrência{% endif %}</h1><p class="welcome-copy">A previsão será criada todo mês no dia escolhido (ajustado ao último dia em meses curtos).</p></div></section>
     <section class="panel form-panel"><form method="post" novalidate>{% csrf_token %}
       {% include "partials/form_errors.html" %}

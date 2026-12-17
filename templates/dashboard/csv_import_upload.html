@@ -4,7 +4,7 @@
 <div class="app-shell">
   {% include "partials/sidebar.html" %}
   <main class="main-content">
-    <header class="topbar"><span class="eyebrow">SEU ESPAÇO FINANCEIRO</span><div class="user-chip"><span class="avatar">{{ request.user.username|first|upper }}</span><span>{{ request.user.username }}</span></div></header>
+    {% include "partials/topbar.html" %}
     <section class="welcome-row"><div><p class="eyebrow accent">IMPORTAR EXTRATO</p><h1>Selecionar arquivo</h1><p class="welcome-copy">Envie CSV, OFX ou QFX bancário. O arquivo ficará em revisão; nada entra nas movimentações até você confirmar.</p></div></section>
     <ol class="steps-indicator" aria-label="Etapas da importação"><li class="active" aria-current="step">1 · Arquivo</li><li>2 · Mapear colunas</li><li>3 · Revisar e confirmar</li></ol>
     <div class="data-warning"><strong>Evite duplicar pagamentos de cartão</strong><span>Compras do cartão já aparecem como despesas. Registre o pagamento da fatura na área Cartões; não o importe como uma despesa bancária.</span></div>

@@ -5,7 +5,7 @@
 <div class="app-shell">
   {% include "partials/sidebar.html" %}
   <main class="main-content">
-    <header class="topbar"><span class="eyebrow">SEU ESPAÇO FINANCEIRO</span><div class="user-chip"><span class="avatar">{{ request.user.username|first|upper }}</span><span>{{ request.user.username }}</span></div></header>
+    {% include "partials/topbar.html" %}
     <section class="welcome-row"><div><p class="eyebrow accent">CADASTROS</p><h1>Cartões</h1><p class="welcome-copy">Configure cartões, acompanhe compras a crédito e controle o saldo dos pré-pagos.</p></div><div class="budget-actions"><a class="secondary-link" href="{% url 'card_transaction_list' %}">Compras do cartão</a><a class="secondary-link" href="{% url 'card_invoice_list' %}">Faturas</a><a class="secondary-link" href="{% url 'prepaid_entry_list' %}">Movimentos pré-pagos</a><a class="primary-link" href="{% url 'payment_card_create' %}">＋ Novo cartão</a></div></section>
     <section class="panel table-panel">
       {% if cards %}<div class="table-scroll"><table><caption class="sr-only">Cartões</caption><thead><tr><th scope="col">Cartão</th><th scope="col">Tipo</th><th scope="col" class="numeric">Limite / saldo</th><th scope="col">Fechamento</th><th scope="col">Vencimento</th><th scope="col">Conta pagadora</th><th scope="col">Situação</th><th scope="col">Ações</th></tr></thead><tbody>

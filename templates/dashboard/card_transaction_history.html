@@ -4,7 +4,7 @@
 <div class="app-shell">
   {% include "partials/sidebar.html" %}
   <main class="main-content">
-    <header class="topbar"><span class="eyebrow">SEU ESPAÇO FINANCEIRO</span><div class="user-chip"><span class="avatar">{{ request.user.username|first|upper }}</span><span>{{ request.user.username }}</span></div></header>
+    {% include "partials/topbar.html" %}
     <section class="welcome-row"><div><p class="eyebrow accent">CARTÕES · HISTÓRICO</p><h1>{{ transaction.description }}</h1><p class="welcome-copy">Alterações de valor, categoria, cartão, data e situação.</p></div><a class="secondary-link" href="{% url 'card_transaction_list' %}?mes={{ transaction.purchase_date.month }}&ano={{ transaction.purchase_date.year }}">Voltar às compras</a></section>
     {% if purchase_entries %}<section class="panel table-panel"><h2>Histórico da compra parcelada</h2><div class="table-scroll"><table><caption class="sr-only">Histórico da compra parcelada</caption><thead><tr><th scope="col">Quando</th><th scope="col">Ação</th><th scope="col">Antes</th><th scope="col">Depois</th></tr></thead><tbody>
       {% for entry in purchase_entries %}<tr><td>{{ entry.created_at|date:"d/m/Y H:i" }}</td><td>{{ entry.get_action_display }}</td><td>{% if entry.before %}{{ entry.before.card }} · {{ entry.before.purchase_date }} · {{ entry.before.installment_count }}x · R$ {{ entry.before.total_amount }} · {{ entry.before.status }}{% else %}—{% endif %}</td><td>{% if entry.after %}{{ entry.after.card }} · {{ entry.after.purchase_date }} · {{ entry.after.installment_count }}x · R$ {{ entry.after.total_amount }} · {{ entry.after.status }}{% else %}—{% endif %}</td></tr>{% endfor %}

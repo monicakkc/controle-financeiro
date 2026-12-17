@@ -5,7 +5,7 @@
 <div class="app-shell">
   {% include "partials/sidebar.html" %}
   <main class="main-content">
-    <header class="topbar"><span class="eyebrow">SEU ESPAÇO FINANCEIRO</span><div class="user-chip"><span class="avatar">{{ request.user.username|first|upper }}</span><span>{{ request.user.username }}</span></div></header>
+    {% include "partials/topbar.html" %}
     <section class="welcome-row"><div><p class="eyebrow accent">IMPORTAR · RELATÓRIO</p><h1>{{ batch.file_name }}</h1><p class="welcome-copy">{{ batch.get_file_format_display }} · Conta: {{ batch.account.name }} · Situação: {{ batch.get_status_display }}</p></div><div><a class="secondary-link" href="{% url 'csv_import_report' batch.id %}?format=csv">⇩ Baixar CSV</a> <a class="secondary-link" href="{% url 'csv_import_map' batch.id %}">Ver lote</a></div></section>
 
     <section class="summary-grid budget-summary" aria-label="Resumo do lote">
