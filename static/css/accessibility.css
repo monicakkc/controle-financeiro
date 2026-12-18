@@ -821,6 +821,29 @@ tbody tr:hover {
   margin: 0 0 10px;
 }
 
+/* Tabela de faturas: 11 colunas — não espremer; rolar no container. */
+.invoices-table {
+  min-width: 1040px;
+}
+
+.invoices-table th {
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.invoices-table td {
+  font-size: 12px;
+  padding: 10px 12px;
+}
+
+.invoices-table td.numeric {
+  white-space: nowrap;
+}
+
+.invoices-table .invoice-items {
+  min-width: 200px;
+}
+
 
 .login-footnote {
   color: rgba(244, 241, 236, 0.55);
