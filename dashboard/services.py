@@ -396,6 +396,8 @@ def dashboard_snapshot(user, year, month, as_of=None):
             event_date__lt=period_end,
         ).values("card_id").annotate(total=Sum("amount"))
     }
+    credit_cards_result = sum((flow["result"] for flow in credit_card_flows), ZERO)
+
     prepaid_card_flows = []
     for _card in PaymentCard.objects.filter(
         user=user, is_active=True, card_type=PaymentCard.CardType.PREPAID
@@ -449,6 +451,7 @@ def dashboard_snapshot(user, year, month, as_of=None):
         "result_breakdown": result_breakdown,
         "cards_flow": cards_flow,
         "credit_card_flows": credit_card_flows,
+        "credit_cards_result": credit_cards_result,
         "prepaid_card_flows": prepaid_card_flows,
         "no_account_flow": no_account_flow,
         "account_rows": account_rows,

@@ -225,7 +225,35 @@ class DashboardAccountGroupsTests(AccountTypeGroupsBase):
             [(f["card_name"], f["expenses"], f["result"]) for f in snapshot["credit_card_flows"]],
             [("Cartão QA fluxo", Decimal("60.00"), Decimal("-60.00"))],
         )
+        self.assertEqual(snapshot["credit_cards_result"], Decimal("-60.00"))
         self.assertEqual(snapshot["prepaid_card_flows"], [])
+
+    def test_two_credit_cards_share_one_result_on_page(self):
+        other_card = PaymentCard.objects.create(
+            user=self.user, name="Itaú Smoke", card_type=PaymentCard.CardType.CREDIT,
+            credit_limit=Decimal("5000.00"), closing_day=20, due_day=26,
+            paying_account=self.corrente,
+        )
+        category = Category.objects.create(
+            user=self.user, name="Outra despesa QA", kind=Category.Kind.EXPENSE
+        )
+        CardTransaction.objects.create(
+            user=self.user, card=other_card, category=category, description="Compra Itaú QA",
+            amount=Decimal("40.00"), purchase_date=date(2026, 3, 11),
+            installment_number=1, installment_count=1,
+            status=CardTransaction.Status.CONFIRMED,
+        )
+        snapshot = self.snapshot()
+        self.assertEqual(
+            [(f["card_name"], f["expenses"]) for f in snapshot["credit_card_flows"]],
+            [("Cartão QA fluxo", Decimal("60.00")), ("Itaú Smoke", Decimal("40.00"))],
+        )
+        self.assertEqual(snapshot["credit_cards_result"], Decimal("-100.00"))
+
+        response = self.client.get(f"{reverse('dashboard')}?mes=3&ano=2026")
+        self.assertContains(response, 'aria-label="Cartões"', count=1)
+        self.assertContains(response, "Itaú Smoke")
+        self.assertContains(response, "R$ -100,00")
 
     def test_prepaid_card_flow_shows_balance_and_period_expenses(self):
         card = PaymentCard.objects.create(
