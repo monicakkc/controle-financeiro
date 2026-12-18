@@ -18,9 +18,10 @@ from .models import (
     GoalContribution,
     MonthlyBudget,
     MonthlyBudgetRecurrence,
+    PaymentCard,
     PrepaidCardEntry,
 )
-from .card_services import card_statement_snapshot
+from .card_services import card_statement_snapshot, prepaid_card_balance
 
 
 ZERO = Decimal("0.00")
@@ -361,6 +362,56 @@ def dashboard_snapshot(user, year, month, as_of=None):
     cards_flow = _bucket_flow("cards")
     no_account_flow = _bucket_flow("no_account")
 
+    # Cartões separados na Visão do mês: crédito por cartão com compra no mês;
+    # pré-pago por cartão com o saldo atual (e as despesas do período).
+    credit_card_flows = []
+    for _row in (
+        CardTransaction.objects.filter(
+            user=user,
+            status=CardTransaction.Status.CONFIRMED,
+            purchase_date__gte=period_start,
+            purchase_date__lt=period_end,
+        )
+        .values("card_id", "card__name")
+        .annotate(total=Sum("amount"))
+        .order_by("card__name")
+    ):
+        _expenses = _row["total"] or ZERO
+        if _expenses == ZERO:
+            continue
+        credit_card_flows.append({
+            "card_id": _row["card_id"],
+            "card_name": _row["card__name"],
+            "expenses": _expenses,
+            "result": -_expenses,
+        })
+
+    _prepaid_expenses_by_card = {
+        row["card_id"]: row["total"] or ZERO
+        for row in PrepaidCardEntry.objects.filter(
+            user=user,
+            entry_type=PrepaidCardEntry.EntryType.PURCHASE,
+            status=PrepaidCardEntry.Status.CONFIRMED,
+            event_date__gte=period_start,
+            event_date__lt=period_end,
+        ).values("card_id").annotate(total=Sum("amount"))
+    }
+    prepaid_card_flows = []
+    for _card in PaymentCard.objects.filter(
+        user=user, is_active=True, card_type=PaymentCard.CardType.PREPAID
+    ).order_by("name"):
+        _balance = prepaid_card_balance(_card, as_of)
+        _expenses = _prepaid_expenses_by_card.get(_card.pk, ZERO)
+        if _balance == ZERO and _expenses == ZERO:
+            continue
+        prepaid_card_flows.append({
+            "card": _card,
+            "card_name": _card.name,
+            "balance": _balance,
+            "expenses": _expenses,
+            "result": -_expenses,
+        })
+
     missing_settlement_movements = posted.filter(
         settlement_date__isnull=True,
     ).exclude(
@@ -397,6 +448,8 @@ def dashboard_snapshot(user, year, month, as_of=None):
         "result": income - net_expenses,
         "result_breakdown": result_breakdown,
         "cards_flow": cards_flow,
+        "credit_card_flows": credit_card_flows,
+        "prepaid_card_flows": prepaid_card_flows,
         "no_account_flow": no_account_flow,
         "account_rows": account_rows,
         "account_groups": account_groups,

@@ -12,6 +12,7 @@ from dashboard.models import (
     FinancialAccount,
     FinancialMovement,
     PaymentCard,
+    PrepaidCardEntry,
 )
 from dashboard.services import dashboard_snapshot
 
@@ -219,6 +220,45 @@ class DashboardAccountGroupsTests(AccountTypeGroupsBase):
         self.assertEqual(snapshot["cards_flow"]["expenses"], Decimal("60.00"))
         self.assertEqual(snapshot["cards_flow"]["result"], Decimal("-60.00"))
         self.assertFalse(snapshot["no_account_flow"]["visible"])
+        # Separação por cartão de crédito (só quem tem compra no mês).
+        self.assertEqual(
+            [(f["card_name"], f["expenses"], f["result"]) for f in snapshot["credit_card_flows"]],
+            [("Cartão QA fluxo", Decimal("60.00"), Decimal("-60.00"))],
+        )
+        self.assertEqual(snapshot["prepaid_card_flows"], [])
+
+    def test_prepaid_card_flow_shows_balance_and_period_expenses(self):
+        card = PaymentCard.objects.create(
+            user=self.user, name="Vale Alimentação QA", card_type=PaymentCard.CardType.PREPAID,
+        )
+        category = Category.objects.create(
+            user=self.user, name="Alimentação pré-pago QA", kind=Category.Kind.EXPENSE
+        )
+        confirmed = PrepaidCardEntry.Status.CONFIRMED
+
+        def entry(kind, amount, when, **extra):
+            return PrepaidCardEntry.objects.create(
+                user=self.user, card=card, entry_type=kind, description="QA pré-pago",
+                amount=Decimal(amount), event_date=when, status=confirmed, **extra,
+            )
+
+        entry(PrepaidCardEntry.EntryType.OPENING, "200.00", date(2026, 2, 1))
+        entry(PrepaidCardEntry.EntryType.LOAD, "50.00", date(2026, 3, 2), account=self.corrente)
+        entry(PrepaidCardEntry.EntryType.PURCHASE, "30.00", date(2026, 3, 5), category=category)
+
+        snapshot = dashboard_snapshot(self.user, 2026, 3, as_of=date(2026, 3, 15))
+        flows = snapshot["prepaid_card_flows"]
+        self.assertEqual(len(flows), 1)
+        self.assertEqual(flows[0]["card_name"], "Vale Alimentação QA")
+        self.assertEqual(flows[0]["balance"], Decimal("220.00"))
+        self.assertEqual(flows[0]["expenses"], Decimal("30.00"))
+        self.assertEqual(flows[0]["result"], Decimal("-30.00"))
+        # Crédito por cartão + pré-pago por cartão recompõem o bucket Cartões.
+        self.assertEqual(
+            sum((f["expenses"] for f in snapshot["credit_card_flows"]), Decimal("0.00"))
+            + sum((f["expenses"] for f in flows), Decimal("0.00")),
+            snapshot["cards_flow"]["expenses"],
+        )
 
     def test_dashboard_page_renders_groups_and_subtotals(self):
         response = self.client.get(f"{reverse('dashboard')}?mes=3&ano=2026")
@@ -239,12 +279,12 @@ class DashboardAccountGroupsTests(AccountTypeGroupsBase):
         self.assertEqual(response.context["account_groups"][1]["result"], Decimal("275.00"))
         self.assertEqual(response.context["cards_flow"]["expenses"], Decimal("60.00"))
         self.assertContains(response, "R$ 275,00")
-        # Pendências entra na grade dos Cartões (uma única vez, ao lado
-        # de Despesas/Resultado de cartões, antes do painel de lançamento).
+        # Pendências entra na última grade de cartões (uma única vez).
         self.assertContains(response, "Ver pendências", count=1)
         # Despesas (realizadas e de cartões) aparecem em vinho.
         self.assertContains(response, 'class="expense-value">R$ 60,00</strong>')
-        self.assertLess(content.index('aria-label="Cartões"'), content.index("Ver pendências"))
+        self.assertContains(response, "Cartão QA fluxo")
+        self.assertLess(content.index("Cartão QA fluxo"), content.index("Ver pendências"))
         self.assertNotContains(response, "Lançar por texto")
 
     def test_only_present_types_form_groups_and_users_are_isolated(self):
