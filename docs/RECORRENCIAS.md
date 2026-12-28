@@ -20,6 +20,11 @@ aluguel, salário, assinaturas e contas fixas — sem relançar manualmente.
 - Na tela **Recorrências** (`/recorrencias/`) dá para criar, editar,
   pausar/reativar, encerrar, gerar a próxima competência de um item e
   gerar todas as previsões de um mês escolhido.
+- Competência **ainda não gerada conta como prevista** na projeção da Visão
+  do mês e em Pendências (virtualmente, sem gravar lançamento): uma regra
+  de jan–mai/2027 já aparece nesses meses antes da geração mensal. Quando a
+  geração cria o lançamento daquela competência, ela sai da virtual para
+  não contar em dobro.
 
 ## Comando de gerenciamento
 

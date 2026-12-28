@@ -15,6 +15,7 @@ from dashboard.models import (
     RecurringMovementAudit,
 )
 from dashboard.recurring_services import generate_for_month, generate_next, next_competence, stop_recurring
+from dashboard.services import dashboard_snapshot, upcoming_obligations
 
 
 class RecurringGenerationTests(TestCase):
@@ -148,6 +149,47 @@ class RecurringGenerationTests(TestCase):
         out = StringIO()
         call_command("generate_recurring_movements", "--month", "2026-12", stdout=out)
         self.assertEqual(FinancialMovement.objects.filter(user=self.user).count(), 1)
+
+
+    def test_ungenerated_recurring_counts_in_projection_and_pending(self):
+        # IPVA: 5 parcelas mensais de jan a mai/2027, ainda não geradas.
+        self._recurring(
+            description="IPVA QA",
+            movement_type=FinancialMovement.MovementType.INCOME,
+            amount=Decimal("183.23"),
+            category=self.salary_category,
+            day_of_month=20,
+            start_date=date(2027, 1, 20),
+            end_date=date(2027, 5, 26),
+        )
+        as_of = date(2026, 12, 28)
+
+        may = dashboard_snapshot(self.user, 2027, 5, as_of=as_of)
+        ipva_events = [e for e in may["projection_events"] if e["description"] == "IPVA QA"]
+        self.assertEqual(
+            [e["date"] for e in ipva_events],
+            [date(2027, 1, 20), date(2027, 2, 20), date(2027, 3, 20), date(2027, 4, 20), date(2027, 5, 20)],
+        )
+        # Saldo inicial 500 + 5 x 183,23, sem nada ter sido gerado no banco.
+        self.assertEqual(may["projected_consolidated_balance"], Decimal("1416.15"))
+        self.assertEqual(FinancialMovement.objects.filter(user=self.user).count(), 0)
+
+        pending_before = upcoming_obligations(self.user, as_of, days=30)
+        self.assertEqual(
+            len([e for e in pending_before["entries"] if e["title"] == "IPVA QA"]), 1
+        )
+
+        # Depois de gerar janeiro, a competência gerada não conta em dobro.
+        generate_for_month(self.user, 2027, 1)
+        may_after = dashboard_snapshot(self.user, 2027, 5, as_of=as_of)
+        self.assertEqual(
+            len([e for e in may_after["projection_events"] if e["description"] == "IPVA QA"]), 5
+        )
+        self.assertEqual(may_after["projected_consolidated_balance"], Decimal("1416.15"))
+        pending_after = upcoming_obligations(self.user, as_of, days=30)
+        self.assertEqual(
+            len([e for e in pending_after["entries"] if e["title"] == "IPVA QA"]), 1
+        )
 
 
 class RecurringViewTests(TestCase):

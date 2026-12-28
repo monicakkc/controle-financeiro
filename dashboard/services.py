@@ -20,6 +20,7 @@ from .models import (
     MonthlyBudgetRecurrence,
     PaymentCard,
     PrepaidCardEntry,
+    RecurringMovement,
 )
 from .card_services import card_statement_snapshot, prepaid_card_balance
 
@@ -108,6 +109,42 @@ def consolidated_balance_before(user, period_start, account=None):
     else:
         accounts = list(FinancialAccount.objects.filter(user=user, is_active=True))
     return sum(balances_before(user, period_start, accounts).values(), ZERO)
+
+
+def _ungenerated_recurring_competences(user, to_date):
+    """(regra, competência) de recorrências ativas ainda não geradas, até to_date.
+
+    A projeção/Pendências os tratam como previstos virtuais: quando a geração
+    mensal criar o lançamento, a competência sai daqui (sem duplicar).
+    """
+    generated = {
+        (row["recurring_movement_id"], row["competence_date"])
+        for row in FinancialMovement.objects.filter(
+            user=user, recurring_movement__isnull=False
+        ).values("recurring_movement_id", "competence_date")
+    }
+    result = []
+    rules = RecurringMovement.objects.filter(user=user, is_active=True).select_related(
+        "account", "destination_account", "category"
+    )
+    for rule in rules:
+        cursor = date(rule.start_date.year, rule.start_date.month, 1)
+        while cursor <= to_date:
+            competence = rule.competence_in(cursor.year, cursor.month)
+            if competence > to_date:
+                break
+            if (
+                competence >= rule.start_date
+                and not (rule.end_date and competence > rule.end_date)
+                and (rule.pk, competence) not in generated
+            ):
+                result.append((rule, competence))
+            cursor = date(
+                cursor.year + (cursor.month == 12),
+                1 if cursor.month == 12 else cursor.month + 1,
+                1,
+            )
+    return result
 
 
 def _cash_flow_projection(user, accounts, selected_year, selected_month, as_of):
@@ -206,6 +243,27 @@ def _cash_flow_projection(user, accounts, selected_year, selected_month, as_of):
             next_year = month_cursor.year + (month_cursor.month == 12)
             next_month = 1 if month_cursor.month == 12 else month_cursor.month + 1
             month_cursor = date(next_year, next_month, 1)
+
+        # Recorrências ainda não geradas entram como previstas virtuais
+        # (mês corrente em diante), sem gravar nada.
+        _virtual_from = date(reference_date.year, reference_date.month, 1)
+        for rule, competence in _ungenerated_recurring_competences(user, end_date):
+            if competence < _virtual_from:
+                continue
+            event_date = competence if competence > reference_date else reference_date + timedelta(days=1)
+            if event_date > end_date:
+                continue
+            account = accounts_by_id.get(rule.account_id)
+            destination = accounts_by_id.get(rule.destination_account_id)
+            if rule.movement_type == FinancialMovement.MovementType.INCOME and account:
+                events.append({"date": event_date, "account": account, "description": rule.description, "label": "Recorrência prevista", "change": rule.amount})
+            elif rule.movement_type == FinancialMovement.MovementType.EXPENSE and account:
+                events.append({"date": event_date, "account": account, "description": rule.description, "label": "Recorrência prevista", "change": -rule.amount})
+            elif rule.movement_type == FinancialMovement.MovementType.TRANSFER:
+                if account:
+                    events.append({"date": event_date, "account": account, "description": f"Transferência · {rule.description}", "label": "Recorrência prevista", "change": -rule.amount})
+                if destination:
+                    events.append({"date": event_date, "account": destination, "description": f"Transferência · {rule.description}", "label": "Recorrência prevista", "change": rule.amount})
 
     events.sort(key=lambda event: (event["date"], event["account"].name.casefold(), event["description"].casefold()))
     for event in events:
@@ -953,6 +1011,24 @@ def _pending_entries(user, as_of, horizon):
             movement.amount, _movement_direction(movement.movement_type, movement.adjustment_direction),
             movement.get_status_display(), movement_subtitle(movement),
             reverse("movement_edit", args=[movement.pk]), as_of,
+        ))
+
+    for rule, competence in _ungenerated_recurring_competences(user, horizon):
+        subtitle_parts = []
+        if rule.movement_type == FinancialMovement.MovementType.TRANSFER:
+            subtitle_parts.append(
+                f"{rule.account.name if rule.account_id else '—'} → "
+                f"{rule.destination_account.name if rule.destination_account_id else '—'}"
+            )
+        elif rule.account_id:
+            subtitle_parts.append(rule.account.name)
+        if rule.category_id:
+            subtitle_parts.append(rule.category.name)
+        entries.append(_obligation_entry(
+            "recurring", rule.get_movement_type_display(), rule.description, competence,
+            rule.amount, _movement_direction(rule.movement_type, None),
+            "Prevista", " · ".join(subtitle_parts),
+            reverse("recurring_edit", args=[rule.pk]), as_of,
         ))
 
     unsettled = (
