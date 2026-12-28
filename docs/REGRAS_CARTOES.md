@@ -23,6 +23,7 @@ O cadastro web agora permite editar cartão ativo e desativar/reativar o cadastr
 - Uma previsão não entra no realizado. Quando a compra prevista efetivamente acontecer, edite sua situação para **Realizada**. Se não acontecer, cancele o registro; o histórico fica preservado.
 - Compras realizadas entram nas despesas do painel e no orçamento da categoria. Elas só alteram o saldo bancário quando o pagamento da fatura é registrado.
 - Na Visão do mês, os cards por cartão de crédito seguem a **fatura que vence no mês exibido** (mesma regra da tela de Faturas): entram as compras até o fechamento daquela fatura — compra depois do fechamento aparece só na fatura seguinte. Já o Resultado por competência das seções de contas continua pela data de compra.
+- A tela **Compras do cartão** usa o mesmo período: o mês escolhido é o do **vencimento da fatura**, então a lista e os totais mostram as compras até o fechamento daquela fatura (compra após o fechamento aparece só no mês seguinte).
 - Para evitar duplicidade, não registre a mesma compra de cartão também como despesa comum em Movimentações. Estorno de compra no cartão e cartão pré-pago ficam para etapas próprias.
 - Contas, categorias e cartões têm cadastro, consulta, edição e desativação/reativação. A desativação é usada no lugar de exclusão física para preservar referências e histórico financeiro.
 - Criação, edição e cancelamento de compras deixam uma trilha de alterações consultável.

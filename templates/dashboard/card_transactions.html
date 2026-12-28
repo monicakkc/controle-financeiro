@@ -6,7 +6,7 @@
   {% include "partials/sidebar.html" %}
   <main class="main-content">
     {% include "partials/topbar.html" %}
-    <section class="welcome-row"><div><p class="eyebrow accent">CARTÕES</p><h1>Compras do cartão</h1><p class="welcome-copy">Compras do mês atual e anteriores são realizadas; meses futuros ficam como previsão.</p></div><a class="primary-link" href="{% url 'card_transaction_create' %}">＋ Nova compra ou previsão</a></section>
+    <section class="welcome-row"><div><p class="eyebrow accent">CARTÕES</p><h1>Compras do cartão</h1><p class="welcome-copy">Pela fatura que vence no mês escolhido: compras até o fechamento dela entram nesse mês; as posteriores ficam para a fatura seguinte.</p></div><a class="primary-link" href="{% url 'card_transaction_create' %}">＋ Nova compra ou previsão</a></section>
     <form class="period-filter" method="get" aria-label="Selecionar mês das compras">
       <label for="month">Mês</label><select id="month" name="mes">{% for number,label in months %}<option value="{{ number }}"{% if number == period_month %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
       <label for="year">Ano</label><select id="year" name="ano">{% for year in years %}<option value="{{ year }}"{% if year == period_year %} selected{% endif %}>{{ year }}</option>{% endfor %}</select>

@@ -761,13 +761,30 @@ class CardTransactionTotalsTests(QACorrecoesBase):
         self.client.force_login(self.user)
 
     def test_totals_exclude_cancelled_and_other_months(self):
-        response = self.client.get(reverse("card_transaction_list"), {"mes": 6, "ano": 2026})
+        # Fechamento dia 26/vencimento dia 2: compras de junho vencem em julho.
+        response = self.client.get(reverse("card_transaction_list"), {"mes": 7, "ano": 2026})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context["total_amount"], Decimal("150.00"))
         self.assertEqual(response.context["confirmed_amount"], Decimal("100.00"))
         self.assertEqual(response.context["planned_amount"], Decimal("50.00"))
         self.assertEqual(response.context["total_count"], 2)
         self.assertContains(response, "Total em compras")
+
+    def test_purchase_after_closing_belongs_to_next_invoice_month(self):
+        # 27/06 é depois do fechamento de 26/06: só aparece no vencimento de agosto.
+        CardTransaction.objects.create(
+            user=self.user, card=self.card, category=self.expense_category,
+            description="Pós-fechamento", amount=Decimal("45.00"),
+            purchase_date=date(2026, 6, 27), installment_number=1, installment_count=1,
+            status=CardTransaction.Status.CONFIRMED,
+        )
+        july = self.client.get(reverse("card_transaction_list"), {"mes": 7, "ano": 2026})
+        self.assertEqual(july.context["total_amount"], Decimal("150.00"))
+
+        august = self.client.get(reverse("card_transaction_list"), {"mes": 8, "ano": 2026})
+        self.assertEqual(august.context["total_amount"], Decimal("115.00"))
+        self.assertEqual(august.context["confirmed_amount"], Decimal("115.00"))
+        self.assertEqual(august.context["total_count"], 2)
 
 
 class CardTransactionGroupsTests(QACorrecoesBase):
@@ -798,7 +815,8 @@ class CardTransactionGroupsTests(QACorrecoesBase):
         self.client.force_login(self.user)
 
     def test_groups_separated_by_card_with_per_card_totals(self):
-        response = self.client.get(reverse("card_transaction_list"), {"mes": 6, "ano": 2026})
+        # Fechamento dia 26/vencimento dia 2: compras de junho vencem em julho.
+        response = self.client.get(reverse("card_transaction_list"), {"mes": 7, "ano": 2026})
         self.assertEqual(response.status_code, 200)
         groups = response.context["card_groups"]
         self.assertEqual([g["card"].name for g in groups], ["Alpha Card", "Beta Card"])

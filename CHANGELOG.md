@@ -19,6 +19,7 @@
 
 ### Corrigido
 
+- **Compras do cartão pelo vencimento da fatura:** a listagem e os totais da tela “Compras do cartão” passaram a usar o mesmo ciclo da tela de Faturas (mês do vencimento, compras até o fechamento), em vez do mês de compra — compra após o fechamento não infla mais o total do mês nem aparece na lista daquele mês.
 - **Recorrência futura conta como prevista antes de gerar:** competências ainda não geradas de recorrências ativas (ex.: IPVA em 5 parcelas, jan–mai/2027) aparecem como previstas virtuais na projeção da Visão do mês e em Pendências — sem gravar lançamento e sem duplicar quando a geração mensal criar o movimento. Antes, a regra só aparecia nos meses depois de gerada.
 - **Tabela de faturas legível:** a tabela de 11 colunas não é mais espremida (cabeçalhos e datas quebravam no meio da palavra) — ganhou largura mínima de 1040 px com rolagem no container, fonte de 12 px nas células/cabeçalhos, valores sem quebra de linha e lista de compras com largura menor.
 - **Proxy no compose:** o serviço `proxy` passou a buildar a imagem customizada (`Dockerfile.caddy`, com o plugin DuckDNS) e a receber `DUCKDNS_TOKEN` do `.env`. Antes, a imagem customizada era montada manualmente na VM e um `docker compose up` que recriasse o proxy com a imagem stock `caddy:2-alpine` derrubava o HTTPS (módulo `dns.providers.duckdns` não registrado / token ausente) — foi o que aconteceu no deploy desta rodada e foi corrigido na própria VM. `.env.example` documenta a variável.

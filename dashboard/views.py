@@ -2730,30 +2730,49 @@ def card_transaction_list(request):
 
     today = timezone.localdate()
     year, month = _selected_period(request, today)
-    start = date(year, month, 1)
     end = date(year + (month == 12), 1 if month == 12 else month + 1, 1)
-    transactions = CardTransaction.objects.filter(
-        user=request.user, purchase_date__gte=start, purchase_date__lt=end
+    # O período é o vencimento da fatura (mesma regra da tela de Faturas):
+    # compras até o fechamento entram naquela fatura; as posteriores, na seguinte.
+    _broad_index = year * 12 + month - 1 - 2
+    broad_start = date(_broad_index // 12, _broad_index % 12 + 1, 1)
+    candidates = CardTransaction.objects.filter(
+        user=request.user, purchase_date__gte=broad_start, purchase_date__lt=end
     ).select_related("card", "category", "purchase_plan").order_by("-purchase_date", "-created_at")
-    totals_qs = transactions.exclude(status=CardTransaction.Status.CANCELLED)
-    totals = totals_qs.aggregate(
-        total=Sum("amount"),
-        confirmed=Sum("amount", filter=Q(status=CardTransaction.Status.CONFIRMED)),
-        planned=Sum("amount", filter=Q(status=CardTransaction.Status.PLANNED)),
-        count=Count("id"),
-    )
+    transactions = [
+        item for item in candidates
+        if (lambda due: (due.year, due.month) == (year, month))(
+            invoice_dates(item.purchase_date, item.card.closing_day, item.card.due_day)[2]
+        )
+    ]
+    totals_qs = [item for item in transactions if item.status != CardTransaction.Status.CANCELLED]
+    totals = {
+        "total": sum((item.amount for item in totals_qs), Decimal("0.00")),
+        "confirmed": sum(
+            (item.amount for item in totals_qs if item.status == CardTransaction.Status.CONFIRMED),
+            Decimal("0.00"),
+        ),
+        "planned": sum(
+            (item.amount for item in totals_qs if item.status == CardTransaction.Status.PLANNED),
+            Decimal("0.00"),
+        ),
+        "count": len(totals_qs),
+    }
     paginator = Paginator(transactions, 50)
     page_number = request.GET.get("page")
     page_obj = paginator.get_page(page_number)
-    per_card_totals = {
-        row["card_id"]: row
-        for row in totals_qs.order_by().values("card_id").annotate(
-            total=Sum("amount"),
-            confirmed=Sum("amount", filter=Q(status=CardTransaction.Status.CONFIRMED)),
-            planned=Sum("amount", filter=Q(status=CardTransaction.Status.PLANNED)),
-            count=Count("id"),
+    per_card_totals = {}
+    for item in totals_qs:
+        row = per_card_totals.setdefault(
+            item.card_id,
+            {"total": Decimal("0.00"), "confirmed": Decimal("0.00"),
+             "planned": Decimal("0.00"), "count": 0},
         )
-    }
+        row["total"] += item.amount
+        row["count"] += 1
+        if item.status == CardTransaction.Status.CONFIRMED:
+            row["confirmed"] += item.amount
+        elif item.status == CardTransaction.Status.PLANNED:
+            row["planned"] += item.amount
     groups_by_card = {}
     for item in page_obj.object_list:
         group = groups_by_card.setdefault(item.card_id, {"card": item.card, "transactions": []})
