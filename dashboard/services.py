@@ -362,29 +362,24 @@ def dashboard_snapshot(user, year, month, as_of=None):
     cards_flow = _bucket_flow("cards")
     no_account_flow = _bucket_flow("no_account")
 
-    # Cartões separados na Visão do mês: crédito por cartão com compra no mês;
-    # pré-pago por cartão com o saldo atual (e as despesas do período).
+    # Cartões separados na Visão do mês: crédito por cartão com fatura
+    # vencendo no mês exibido (mesma regra da tela de Faturas: compras até o
+    # fechamento da fatura; compra após o fechamento entra na fatura seguinte,
+    # nunca na já fechada); pré-pago por cartão com o saldo atual.
     credit_card_flows = []
-    for _row in (
-        CardTransaction.objects.filter(
-            user=user,
-            status=CardTransaction.Status.CONFIRMED,
-            purchase_date__gte=period_start,
-            purchase_date__lt=period_end,
-        )
-        .values("card_id", "card__name")
-        .annotate(total=Sum("amount"))
-        .order_by("card__name")
-    ):
-        _expenses = _row["total"] or ZERO
+    for _statement in card_statement_snapshot(user, year, month, as_of):
+        if _statement["is_voided"]:
+            continue
+        _expenses = _statement["realized"]
         if _expenses == ZERO:
             continue
         credit_card_flows.append({
-            "card_id": _row["card_id"],
-            "card_name": _row["card__name"],
+            "card_id": _statement["card"].pk,
+            "card_name": _statement["card"].name,
             "expenses": _expenses,
             "result": -_expenses,
         })
+    credit_card_flows.sort(key=lambda flow: flow["card_name"].casefold())
 
     _prepaid_expenses_by_card = {
         row["card_id"]: row["total"] or ZERO

@@ -7,6 +7,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from dashboard.models import (
+    CardInvoice,
     CardTransaction,
     Category,
     FinancialAccount,
@@ -286,6 +287,35 @@ class DashboardAccountGroupsTests(AccountTypeGroupsBase):
             sum((f["expenses"] for f in snapshot["credit_card_flows"]), Decimal("0.00"))
             + sum((f["expenses"] for f in flows), Decimal("0.00")),
             snapshot["cards_flow"]["expenses"],
+        )
+
+    def test_credit_flow_follows_invoice_closing_not_purchase_month(self):
+        # Fatura de março já fechada (fecha dia 20, vence 26) por R$ 60.
+        card = PaymentCard.objects.get(user=self.user, name="Cartão QA fluxo")
+        CardInvoice.objects.create(
+            user=self.user, card=card,
+            period_start=date(2026, 2, 21), closing_date=date(2026, 3, 20),
+            due_date=date(2026, 3, 26), amount=Decimal("60.00"),
+        )
+        # Compra DEPOIS do fechamento (25/03): entra na fatura de abril.
+        category = Category.objects.get(user=self.user, name="Despesa QA")
+        CardTransaction.objects.create(
+            user=self.user, card=card, category=category, description="Compra pós-fechamento QA",
+            amount=Decimal("45.00"), purchase_date=date(2026, 3, 25),
+            installment_number=1, installment_count=1,
+            status=CardTransaction.Status.CONFIRMED,
+        )
+        march = self.snapshot()
+        self.assertEqual(
+            [(f["card_name"], f["expenses"]) for f in march["credit_card_flows"]],
+            [("Cartão QA fluxo", Decimal("60.00"))],
+        )
+        self.assertEqual(march["credit_cards_result"], Decimal("-60.00"))
+
+        april = dashboard_snapshot(self.user, 2026, 4, as_of=date(2026, 4, 15))
+        self.assertEqual(
+            [(f["card_name"], f["expenses"]) for f in april["credit_card_flows"]],
+            [("Cartão QA fluxo", Decimal("45.00"))],
         )
 
     def test_dashboard_page_renders_groups_and_subtotals(self):
